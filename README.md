@@ -16,7 +16,7 @@ Everything it can do is in **[FEATURES.md](FEATURES.md)**.
 ## Install SONIX ZERO on HiBy R1
 
 1. Download `r1.upt` from the [SONIX ZERO firmware release](https://github.com/lumvek777/hiby-r1-custom/releases/tag/r1-2026-12-04). Optionally, verify the downloaded firmware using the provided SHA256 checksum.
-2. Charge your HiBy R1 **above 30%**.
+2. Make sure your HiBy R1 is at least 50% charged before starting the firmware update.
 3. Copy `r1.upt` to the **root of the microSD card** and insert it into the player.
 4. On stock firmware, open the firmware update menu and choose the TF card upgrade. On Sonix Player, choose **Settings → System → Update firmware → From SD card**.
 5. Keep the player powered on and the card inserted until the update finishes.
