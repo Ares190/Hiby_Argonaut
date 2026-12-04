@@ -2,9 +2,8 @@
 
 SONIX ZERO is a custom interface for the HiBy R1 based on Sonix Player.
 See the [SONIX ZERO documentation](docs/sonix-zero/README.md) for the interface,
-macOS preview and microSD test setup. The current R1 firmware build still needs
-hardware testing. The download link in the upstream instructions below points
-to Sonix Player's own releases.
+macOS preview and microSD test setup. The maintainer confirmed installation of
+the December 4, 2026 build on a physical HiBy R1.
 
 > [!Note]
 > Huge thanks for Jepl4r/M4ttia for being the one to start this project!
@@ -14,33 +13,19 @@ LVGL.
 
 Everything it can do is in **[FEATURES.md](FEATURES.md)**.
 
-## Install
+## Install SONIX ZERO on HiBy R1
 
-1. Download the firmware for your player from the
-   **[latest release](https://github.com/Tartarus6/sonix-player/releases/latest)**:
-   `r3proii.upt` for the R3 Pro II, `r1.upt` for the R1. **Never the other
-   one**: the update does not check which player it is given.
-2. Charge the player **above 30%**.
-3. Copy the `.upt` file to the **root of the microSD card** and put the card
-   in the player.
-4. Start the update:
-   - **from the stock firmware** - use its firmware update from the microSD
-     card.
-   - **from Sonix Player** - Settings > System > Update firmware > From SD
-     card.
-5. Let it flash: it says "Upgrading...", then "Succeeded", and reboots by
-   itself.
+1. Download `r1.upt` from the [SONIX ZERO firmware release](https://github.com/lumvek777/hiby-r1-custom/releases/tag/r1-2026-12-04). Optionally, verify the downloaded firmware using the provided SHA256 checksum.
+2. Charge your HiBy R1 **above 30%**.
+3. Copy `r1.upt` to the **root of the microSD card** and insert it into the player.
+4. On stock firmware, open the firmware update menu and choose the TF card upgrade. On Sonix Player, choose **Settings → System → Update firmware → From SD card**.
+5. Keep the player powered on and the card inserted until the update finishes.
 
-Once Sonix Player is installed, later versions can be installed straight from
-the player: Settings > System > Update firmware > Via internet downloads the
-right file from the latest release by itself.
-
-> **Going back to the stock firmware:** flash the original firmware from
-> HiBy's website the same way.
+Use this firmware image only on the **HiBy R1**. For the stock firmware and update procedure, see the [HiBy R1 user manual](https://guide.hiby.com/en/docs/products/audio_player/hiby_r1/guide/).
 
 ---
 
-## Supported players
+## Players supported by upstream Sonix Player
 
 One binary runs on both. It reads which player it is on from
 `system-info.json` at startup, and the firmware packer writes a different one
