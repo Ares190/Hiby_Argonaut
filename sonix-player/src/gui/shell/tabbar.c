@@ -41,6 +41,15 @@ static void layout(tabbar_t *t) {
 	}
 }
 
+static bool refreshing;
+static void palette_changed(lv_event_t *e) {
+ if(refreshing)return;
+ refreshing=true;
+ tabbar_t *t=lv_event_get_user_data(e);
+ tabbar_set_active(t,t->active);
+ refreshing=false;
+}
+
 lv_obj_t *tabbar_create(tabbar_t *t, lv_obj_t *parent) {
 	t->count = 0;
 	t->active = -1;
@@ -48,8 +57,8 @@ lv_obj_t *tabbar_create(tabbar_t *t, lv_obj_t *parent) {
 	lv_obj_remove_style_all(t->bar);
 	lv_obj_set_size(t->bar, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_add_style(t->bar, &theme_style_card, 0);
-	lv_obj_set_style_radius(t->bar, 14, 0);
-	lv_obj_set_style_border_width(t->bar, 0, 0);
+	theme_card_shape(t->bar, 14);
+
 	lv_obj_set_style_shadow_width(t->bar, 0, 0);
 	lv_obj_set_style_pad_all(t->bar, TROUGH_PAD, 0);
 	lv_obj_set_style_pad_column(t->bar, TROUGH_PAD, 0);
@@ -59,6 +68,7 @@ lv_obj_t *tabbar_create(tabbar_t *t, lv_obj_t *parent) {
 	lv_obj_set_event_bubble(t->bar, true);
 	lv_obj_set_flex_flow(t->bar, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(t->bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_add_event_cb(t->bar,palette_changed,LV_EVENT_STYLE_CHANGED,t);
 	return t->bar;
 }
 
@@ -68,9 +78,8 @@ lv_obj_t *tabbar_add(tabbar_t *t, const char *text, lv_event_cb_t cb, void *user
 	}
 	lv_obj_t *tab = lv_btn_create(t->bar);
 	lv_obj_set_size(tab, LV_SIZE_CONTENT, TAB_HEIGHT);
-	lv_obj_set_style_radius(tab, 10, 0);
+	theme_control_shape(tab,10);
 	lv_obj_set_style_shadow_width(tab, 0, 0);
-	lv_obj_set_style_border_width(tab, 0, 0);
 	lv_obj_set_style_pad_hor(tab, TAB_PAD, 0);
 	lv_obj_set_style_pad_ver(tab, 0, 0);
 	lv_obj_set_event_bubble(tab, true);

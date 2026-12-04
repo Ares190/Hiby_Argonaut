@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 #include <sys/time.h>
 #include <malloc.h>
@@ -730,8 +731,8 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 	lv_obj_set_size(row, lv_pct(100), 88);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
+	theme_card_shape(row, 12);
+
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 16, 0);
 	lv_obj_set_style_pad_ver(row, 0, 0);
@@ -2104,8 +2105,8 @@ static void build_search_page(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(search_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(search_field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(search_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(search_field, 12, 0);
-	lv_obj_set_style_border_width(search_field, 0, 0);
+	theme_card_shape(search_field, 12);
+
 	lv_obj_set_style_shadow_width(search_field, 0, 0);
 	lv_obj_set_style_pad_all(search_field, 14, 0);
 	lv_obj_set_style_text_font(search_field, &font_ui_24, 0);
@@ -2632,8 +2633,8 @@ static void build_settings_page(gui_config_t *cfg) {
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 18, 0);

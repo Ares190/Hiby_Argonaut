@@ -2,6 +2,7 @@
 #define PLAYER_H
 
 #include "src/gui/nowplaying/cover.h"
+#include "src/system/library/lyrics.h"
 #include "src/gui/shell/gui.h"
 #include "src/system/library/library.h"
 #include "src/system/streaming/podcast.h" // podcast_feed_t
@@ -28,6 +29,10 @@ void player_refresh_artist(void);
 // brings their page in when it is the file playing.
 void player_lyrics_reload(const char *path);
 
+// UI-thread snapshot of the existing asynchronous lyrics result. Borrowed only
+// until the next UI event; callers must copy visible text, never retain it.
+const lyrics_t *player_lyrics_snapshot(bool *loaded, unsigned *revision);
+
 // The "4/12" under the progress bar: the place in the queue as the screen shows
 // it (the deal's order under shuffle) and the length. False, with both zero,
 // where the screen shows nothing -- one track, a book, DLNA, a stream.
@@ -46,18 +51,16 @@ bool player_queue_position(int *position, int *count);
 // and writes it. The numbers are what goes in the config, so the first two keep
 // the values they have always had.
 //
-// Which one is actually in force also depends on what is playing: see the note
-// on layout_alternative in player.c. Waveform is for a file on the card; Studio
-// takes whatever is playing, a station included.
-//
-// The names below are the ones the code has always used; the pills say
-// Normale, Waveform and Alternativo. ALTERNATIVE is the one the pill calls
-// Waveform, and STUDIO the one it calls Alternativo.
+// Waveform is for a local file. Value 2 used to be the Studio/Alternative
+// view and now opens FLOW (the queue view). Its persisted value is unchanged;
+// STUDIO remains a source-compatible alias for the older rendering internals.
 // ---------------------------------------------------------------------------
 typedef enum {
 	PLAYER_LAYOUT_STANDARD = 0,
 	PLAYER_LAYOUT_ALTERNATIVE = 1,
-	PLAYER_LAYOUT_STUDIO = 2,
+	PLAYER_LAYOUT_FLOW = 2,
+	PLAYER_LAYOUT_STUDIO = PLAYER_LAYOUT_FLOW,
+	PLAYER_LAYOUT_SPORT = 3,
 } player_layout_t;
 
 player_layout_t player_layout_get(void);
@@ -99,6 +102,13 @@ void player_key_prev(void);
 void player_screen_prev(void);
 void player_screen_next(void);
 
+// Auxiliary controls shared by Sport and the existing player views. Events
+// keep the caller as their anchor, so menus open on that same screen.
+void player_aux_mode_event(lv_event_t *e);
+void player_aux_more_event(lv_event_t *e);
+void player_aux_refresh(lv_obj_t *mode_button, lv_obj_t *mode_icon,
+                        lv_obj_t *more_button, lv_obj_t *more_icon);
+
 // The feed of the episode being played, for the control centre's star button.
 // Returns true and fills id/feed when a podcast is playing.
 bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out);
@@ -110,6 +120,8 @@ bool player_sheet_is_open(void);
 // across a button does not also press it.
 bool player_sheet_drag_active(void);
 void player_sheet_open(bool animate);
+// Opens the full controls temporarily, even when Sport is the selected view.
+void player_sheet_open_full(bool animate);
 void player_sheet_close(bool animate);
 
 // Makes `obj` a place the sheet can be dragged from. `opening` picks the

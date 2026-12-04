@@ -1,3 +1,4 @@
+#include <string.h>
 #include "musicsettings.h"
 #include "musictiles.h"
 
@@ -871,8 +872,8 @@ static void build_mseb_page(gui_config_t *cfg) {
 		lv_obj_set_width(card, lv_pct(100));
 		lv_obj_set_height(card, 104);
 		lv_obj_add_style(card, &theme_style_card, 0);
-		lv_obj_set_style_radius(card, 12, 0);
-		lv_obj_set_style_border_width(card, 0, 0);
+		theme_card_shape(card, 12);
+
 		lv_obj_set_style_shadow_width(card, 0, 0);
 		lv_obj_set_style_pad_hor(card, 20, 0);
 		lv_obj_set_style_pad_ver(card, 12, 0);
@@ -1441,6 +1442,7 @@ static void cover_accent_cb(lv_event_t *e) {
 static lv_obj_t *layout_standard_pill;
 static lv_obj_t *layout_alternative_pill;
 static lv_obj_t *layout_studio_pill;
+static lv_obj_t *layout_sport_pill;
 
 static void layout_refresh(void) {
 	if (!layout_standard_pill) {
@@ -1450,6 +1452,7 @@ static void layout_refresh(void) {
 	settingsrow_pill_active(layout_standard_pill, chosen == PLAYER_LAYOUT_STANDARD);
 	settingsrow_pill_active(layout_alternative_pill, chosen == PLAYER_LAYOUT_ALTERNATIVE);
 	settingsrow_pill_active(layout_studio_pill, chosen == PLAYER_LAYOUT_STUDIO);
+	settingsrow_pill_active(layout_sport_pill, chosen == PLAYER_LAYOUT_SPORT);
 }
 
 static void layout_pick_cb(lv_event_t *e) {
@@ -1558,7 +1561,7 @@ static void build_library_page(gui_config_t *cfg) {
 
 static void build_nowplaying_page(gui_config_t *cfg) {
 	nowplaying_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(nowplaying_screen, cfg, "musicsettings_now_playing");
+	lv_obj_t *container = settingsrow_page(nowplaying_screen, cfg, "queue_now_playing");
 	settingsrow_title_corner_slots(settingsrow_page_title(nowplaying_screen), cfg, 0);
 
 	// How the now-playing page is arranged.
@@ -1569,8 +1572,9 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 	layout_alternative_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_alternative", PLAYER_LAYOUT_ALTERNATIVE, layout_pick_cb);
 	layout_studio_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_studio", PLAYER_LAYOUT_STUDIO, layout_pick_cb);
+		settingsrow_pill_text(layout_pills, "FLOW", PLAYER_LAYOUT_FLOW, layout_pick_cb);
 
+	layout_sport_pill = settingsrow_pill(layout_pills, "zero_sport", PLAYER_LAYOUT_SPORT, layout_pick_cb);
 	layout_refresh();
 	theme_register_refresh(layout_refresh);
 
@@ -1897,7 +1901,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "musicsettings_library", NULL, switch_screen_cb, library_screen);
 
 	build_nowplaying_page(cfg);
-	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);
+	settingsrow_add(container, "queue_now_playing", NULL, switch_screen_cb, nowplaying_screen);
 
 	// NOTE: last.fm settings won't be available by default because the default Sonix player does not come with the API keys for it.
 	// TODO: once a plugin system is implemented, remove last.fm from the stock player, and package it as a plugin instead.

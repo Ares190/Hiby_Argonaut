@@ -458,8 +458,8 @@ static void modal_init(gui_config_t *cfg) {
 	lv_obj_set_width(card, cfg->screen_width - 4 * cfg->padding);
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 16);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 26, 0);
 	lv_obj_set_style_pad_row(card, 14, 0);
@@ -796,8 +796,8 @@ void gui_init(gui_config_t *cfg) {
 	lv_obj_set_width(popup, cfg->screen_width - 4 * cfg->padding);
 	lv_obj_set_height(popup, LV_SIZE_CONTENT);
 	lv_obj_add_style(popup, &theme_style_card, 0);
-	lv_obj_set_style_radius(popup, 16, 0);
-	lv_obj_set_style_border_width(popup, 0, 0);
+	theme_card_shape(popup, 16);
+
 	lv_obj_set_style_shadow_width(popup, 0, 0);
 	lv_obj_set_style_pad_all(popup, 22, 0);
 	lv_obj_set_scrollable(popup, false);

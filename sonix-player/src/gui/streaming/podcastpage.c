@@ -943,8 +943,8 @@ static void build_rows(int width) {
 		lv_obj_set_x(row->button, 0);
 		lv_obj_add_style(row->button, &theme_style_card, 0);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
+		theme_card_shape(row->button, 12);
+
 		lv_obj_set_style_shadow_width(row->button, 0, 0);
 		lv_obj_set_style_pad_hor(row->button, 16, 0);
 		lv_obj_set_style_pad_ver(row->button, 0, 0);
@@ -2279,8 +2279,8 @@ static void dl_build(gui_config_t *cfg) {
 	lv_obj_t *card = lv_obj_create(dl_veil);
 	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 16);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 14, 0);
@@ -2548,8 +2548,8 @@ static void build_offline_banner(lv_obj_t *column, gui_config_t *cfg) {
 	lv_obj_set_height(offline_banner, LV_SIZE_CONTENT);
 	lv_obj_set_style_margin_left(offline_banner, cfg->padding, 0);
 	lv_obj_add_style(offline_banner, &theme_style_card, 0);
-	lv_obj_set_style_radius(offline_banner, 12, 0);
-	lv_obj_set_style_border_width(offline_banner, 0, 0);
+	theme_card_shape(offline_banner, 12);
+
 	lv_obj_set_style_shadow_width(offline_banner, 0, 0);
 	lv_obj_set_style_pad_all(offline_banner, 12, 0);
 	lv_obj_set_style_pad_column(offline_banner, 12, 0);
@@ -2852,8 +2852,8 @@ static void build_listen_row(listen_row_t *row, lv_obj_t *parent) {
 	lv_obj_set_size(row->button, lv_pct(100), LISTEN_ROW_HEIGHT);
 	lv_obj_add_style(row->button, &theme_style_card, 0);
 	lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row->button, 12, 0);
-	lv_obj_set_style_border_width(row->button, 0, 0);
+	theme_card_shape(row->button, 12);
+
 	lv_obj_set_style_shadow_width(row->button, 0, 0);
 	lv_obj_set_style_pad_hor(row->button, 14, 0);
 	lv_obj_set_style_pad_column(row->button, 12, 0);
@@ -2972,8 +2972,8 @@ static void build_card_empty(lv_obj_t *parent) {
 	lv_obj_t *tree = lv_obj_create(card_empty);
 	lv_obj_set_size(tree, lv_pct(100), LV_SIZE_CONTENT);
 	lv_obj_add_style(tree, &theme_style_card, 0);
-	lv_obj_set_style_radius(tree, 12, 0);
-	lv_obj_set_style_border_width(tree, 0, 0);
+	theme_card_shape(tree, 12);
+
 	lv_obj_set_style_shadow_width(tree, 0, 0);
 	lv_obj_set_style_pad_all(tree, 14, 0);
 	lv_obj_set_scrollable(tree, false);
@@ -3212,8 +3212,8 @@ static void build_search_page(gui_config_t *cfg) {
 	lv_obj_set_scrollbar_mode(search_field, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_align(search_field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(search_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(search_field, 12, 0);
-	lv_obj_set_style_border_width(search_field, 0, 0);
+	theme_card_shape(search_field, 12);
+
 	lv_obj_set_style_shadow_width(search_field, 0, 0);
 	lv_obj_set_style_pad_all(search_field, 14, 0);
 	lv_obj_set_style_text_font(search_field, &font_ui_24, 0);
@@ -3633,8 +3633,8 @@ static lv_obj_t *make_skip_card(lv_obj_t *parent, const char *title) {
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_gap(card, 18, 0);

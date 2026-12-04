@@ -308,8 +308,8 @@ static void make_feed_row(int i) {
 	lv_obj_set_size(f->row, lv_pct(100), FEED_ROW_HEIGHT);
 	lv_obj_add_style(f->row, &theme_style_card, 0);
 	lv_obj_add_style(f->row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(f->row, 12, 0);
-	lv_obj_set_style_border_width(f->row, 0, 0);
+	theme_card_shape(f->row, 12);
+
 	lv_obj_set_style_shadow_width(f->row, 0, 0);
 	lv_obj_set_style_pad_hor(f->row, 16, 0);
 	lv_obj_set_style_pad_column(f->row, 14, 0);
@@ -435,8 +435,8 @@ static lv_obj_t *result_line(const char *name, int count, lv_color_t color, bool
 	lv_obj_t *row = lv_obj_create(result_list);
 	lv_obj_set_size(row, lv_pct(100), 72);
 	lv_obj_add_style(row, &theme_style_card, 0);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
+	theme_card_shape(row, 12);
+
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 20, 0);
 	lv_obj_set_scrollable(row, false);
@@ -605,8 +605,8 @@ static void files_fill(void) {
 		lv_obj_set_size(row, lv_pct(100), FEED_ROW_HEIGHT);
 		lv_obj_add_style(row, &theme_style_card, 0);
 		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 12, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
+		theme_card_shape(row, 12);
+
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 16, 0);
 		lv_obj_set_style_pad_column(row, 14, 0);
@@ -842,8 +842,8 @@ void podcastopml_init(gui_config_t *cfg) {
 	lv_obj_set_size(chip, cfg->screen_width - 2 * cfg->padding, 74);
 	lv_obj_align(chip, LV_ALIGN_TOP_LEFT, cfg->padding, top);
 	lv_obj_add_style(chip, &theme_style_card, 0);
-	lv_obj_set_style_radius(chip, 12, 0);
-	lv_obj_set_style_border_width(chip, 0, 0);
+	theme_card_shape(chip, 12);
+
 	lv_obj_set_style_shadow_width(chip, 0, 0);
 	lv_obj_set_style_pad_hor(chip, 16, 0);
 	lv_obj_set_style_pad_column(chip, 12, 0);

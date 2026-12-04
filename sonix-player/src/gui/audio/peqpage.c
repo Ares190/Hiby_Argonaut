@@ -181,8 +181,8 @@ static void build_graph(lv_obj_t *parent) {
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, 236);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 14, 0);
 	lv_obj_set_scrollable(card, false);
@@ -573,8 +573,8 @@ static lv_obj_t *entry_key(lv_obj_t *parent, const char *text, const lv_image_ds
 	lv_obj_set_size(btn, lv_pct(width_pct), lv_pct(18));
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 14, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
+	theme_card_shape(btn, 14);
+
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)user);
 	if (icon) {
@@ -629,8 +629,8 @@ static void build_entry_layer(gui_config_t *cfg) {
 	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, 84);
 	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, top + 66);
 	lv_obj_add_style(field, &theme_style_card, 0);
-	lv_obj_set_style_radius(field, 12, 0);
-	lv_obj_set_style_border_width(field, 0, 0);
+	theme_card_shape(field, 12);
+
 	lv_obj_set_style_shadow_width(field, 0, 0);
 	lv_obj_set_scrollable(field, false);
 	entry_display = lv_label_create(field);
@@ -754,8 +754,8 @@ static void build_band_page(gui_config_t *cfg) {
 	lv_obj_set_width(shape_card, lv_pct(100));
 	lv_obj_set_height(shape_card, LV_SIZE_CONTENT);
 	lv_obj_add_style(shape_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(shape_card, 12, 0);
-	lv_obj_set_style_border_width(shape_card, 0, 0);
+	theme_card_shape(shape_card, 12);
+
 	lv_obj_set_style_shadow_width(shape_card, 0, 0);
 	lv_obj_set_style_pad_all(shape_card, 18, 0);
 	lv_obj_set_style_pad_row(shape_card, 14, 0);

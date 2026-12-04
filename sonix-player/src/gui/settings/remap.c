@@ -395,8 +395,8 @@ static void build_double_dialog(gui_config_t *cfg, const hit_t *hits, int hit_co
 	lv_obj_t *card = lv_obj_create(double_veil);
 	lv_obj_set_size(card, cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 16, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 16);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 10, 0);
@@ -457,8 +457,8 @@ static void build_double_row(gui_config_t *cfg, int x, int y, int w) {
 	lv_obj_set_size(row, w, LV_SIZE_CONTENT);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 10, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
+	theme_card_shape(row, 10);
+
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 14, 0);
 	lv_obj_set_style_pad_ver(row, 10, 0);
@@ -583,8 +583,8 @@ static void build_side(side_t *side, gui_config_t *cfg) {
 		lv_obj_set_size(row, col_w, row_h);
 		lv_obj_add_style(row, &theme_style_card, 0);
 		lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row, 10, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
+		theme_card_shape(row, 10);
+
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 14, 0);
 		lv_obj_set_scrollable(row, false);

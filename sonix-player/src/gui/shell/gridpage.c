@@ -1,6 +1,11 @@
 #include "gridpage.h"
 
 #include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include "src/gui/zero/widgets.h"
+#include "src/gui/zero/design.h"
+#include "src/gui/library/music.h"
 
 #include "lvgl/lvgl.h"
 
@@ -16,6 +21,43 @@
 
 #define GRID_GAP 14
 #define TILE_RADIUS 12 // Adwaita card radius
+
+// Keep only entry descriptors for the static section grids. The Music grid
+// owns its configurable order and has its own refresh callback.
+typedef struct grid_skin {
+ lv_obj_t *grid;
+ gui_config_t *cfg;
+ grid_entry_t *entries;
+ int count,columns,rows;
+ bool clear;
+ struct grid_skin *next;
+} grid_skin_t;
+static grid_skin_t *grids;
+static bool grid_refresh_registered;
+static void refresh_grids(void) {
+ for(grid_skin_t *g=grids;g;g=g->next) {
+  gridpage_set_entries(g->grid,g->cfg,g->entries,g->count,g->columns,g->rows,g->clear);
+ }
+}
+static void grid_deleted(lv_event_t *e) {
+ grid_skin_t *g=lv_event_get_user_data(e), **link=&grids;
+ while(*link && *link!=g)link=&(*link)->next;
+ if(*link)*link=g->next;
+ free(g->entries);free(g);
+}
+static void remember_grid(lv_obj_t *grid,gui_config_t *cfg,const grid_entry_t *entries,int count,int columns,int rows,bool clear) {
+ if(!count || lv_obj_get_screen(grid)==music_screen)return;
+ grid_skin_t *g=calloc(1,sizeof(*g));
+ if(!g)return;
+ g->entries=malloc((size_t)count*sizeof(*entries));
+ if(!g->entries){free(g);return;}
+ memcpy(g->entries,entries,(size_t)count*sizeof(*entries));
+ g->grid=grid;g->cfg=cfg;g->count=count;g->columns=columns;g->rows=rows;g->clear=clear;
+ g->next=grids;grids=g;
+ lv_obj_add_event_cb(grid,grid_deleted,LV_EVENT_DELETE,g);
+ if(!grid_refresh_registered){theme_register_refresh(refresh_grids);grid_refresh_registered=true;}
+}
+
 
 static void unavailable_cb(lv_event_t *e) {
 	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
@@ -65,7 +107,7 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_set_size(tile, width, height);
 	lv_obj_add_style(tile, &theme_style_card, 0);
 	lv_obj_add_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(tile, TILE_RADIUS, 0);
+	theme_card_shape(tile, TILE_RADIUS);
 	lv_obj_set_style_shadow_width(tile, 0, 0);
 	lv_obj_set_style_pad_all(tile, 8, 0);
 
@@ -93,6 +135,27 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_set_width(label, lv_pct(100));
 	lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 
+ // Music supplies its own compact library cards. Other tiled sections use
+ // the same ZERO vectors and left-aligned captions, with original actions.
+ if(theme_is_zero() && lv_obj_get_screen(grid)!=music_screen) {
+  lv_obj_set_hidden(icon,true);
+  lv_obj_set_style_pad_all(tile,0,0);
+  lv_obj_set_ignore_layout(label,true);
+  lv_obj_set_width(label,width-36);
+  lv_obj_set_style_text_font(label,&font_ui_24,0);
+  lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_LEFT,0);
+  lv_obj_align(label,LV_ALIGN_BOTTOM_LEFT,18,-18);
+  lv_obj_t *vector=zero_art(tile,zero_menu_mode(entry->label),48,48);
+  lv_obj_set_ignore_layout(vector,true);
+  lv_obj_set_pos(vector,18,16);
+  lv_obj_t *ordinal=lv_label_create(tile);
+  lv_label_set_text_fmt(ordinal,"%02d",(int)lv_obj_get_index(tile)+1);
+  lv_obj_set_ignore_layout(ordinal,true);
+  lv_obj_set_pos(ordinal,width-44,18);
+  lv_obj_set_style_text_font(ordinal,&font_ui_14,0);
+  lv_obj_add_style(ordinal,&theme_style_text_dim,0);
+ }
+
 	if (entry->target) {
 		lv_obj_add_event_cb(tile, switch_screen_cb, LV_EVENT_CLICKED, *entry->target);
 	} else if (entry->action) {
@@ -112,11 +175,15 @@ void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t 
 	lv_obj_clean(grid);
 
 	int top = clear_corner_buttons ? settingsrow_content_top(cfg) : cfg->top_bar_height;
-	int usable_w = cfg->screen_width - (2 * cfg->padding);
-	int usable_h = (cfg->screen_height - top) - (2 * cfg->padding);
+	int padding=theme_is_zero() && lv_obj_get_screen(grid)!=music_screen?ZERO_MARGIN:cfg->padding;
+ int gap=theme_is_zero()?ZERO_GAP:GRID_GAP;
+ lv_obj_set_style_pad_all(grid,padding,0);
+ lv_obj_set_style_pad_gap(grid,gap,0);
+ int usable_w = cfg->screen_width - (2 * padding);
+	int usable_h = (cfg->screen_height - top) - (2 * padding);
 
-	int tile_w = (usable_w - (columns - 1) * GRID_GAP) / columns;
-	int tile_h = (usable_h - (rows - 1) * GRID_GAP) / rows;
+	int tile_w = (usable_w - (columns - 1) * gap) / columns;
+	int tile_h = (usable_h - (rows - 1) * gap) / rows;
 
 	for (int i = 0; i < count; i++) {
 		add_tile(grid, &entries[i], tile_w, tile_h);
@@ -147,6 +214,8 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 	lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 
 	gridpage_set_entries(grid, cfg, entries, count, columns, rows, clear_corner_buttons);
+ remember_grid(grid,cfg,entries,count,columns,rows,clear_corner_buttons);
+ lv_obj_add_style(grid,&theme_style_scrollbar,LV_PART_SCROLLBAR);
 
 	// The player can be pulled in from any tiled page.
 	player_sheet_attach_drag(grid, true);

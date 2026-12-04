@@ -1871,8 +1871,8 @@ static void build_rows(page_t *p, int width) {
 		lv_obj_set_size(row->button, width, EP_ROW_HEIGHT);
 		lv_obj_add_style(row->button, &theme_style_card, 0);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
-		lv_obj_set_style_radius(row->button, 12, 0);
-		lv_obj_set_style_border_width(row->button, 0, 0);
+		theme_card_shape(row->button, 12);
+
 		lv_obj_set_style_shadow_width(row->button, 0, 0);
 		lv_obj_set_style_pad_left(row->button, 12, 0);
 		lv_obj_set_style_pad_right(row->button, 4, 0);

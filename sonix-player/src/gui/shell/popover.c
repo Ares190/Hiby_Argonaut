@@ -66,8 +66,8 @@ void popover_init(void) {
 	lv_obj_set_width(card, POPOVER_WIDTH);
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, POPOVER_RADIUS, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, POPOVER_RADIUS);
+
 	lv_obj_set_style_pad_all(card, 8, 0);
 	lv_obj_set_style_pad_gap(card, 0, 0);
 	lv_obj_set_style_shadow_width(card, 0, 0);

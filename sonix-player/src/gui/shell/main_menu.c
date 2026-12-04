@@ -1,6 +1,8 @@
 #include "main_menu.h"
 
 #include <stdint.h>
+#include "src/gui/zero/widgets.h"
+#include "src/gui/shell/theme.h"
 
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/shell/gridpage.h"
@@ -16,6 +18,11 @@
 #include "lvgl/lvgl.h"
 
 lv_obj_t *main_menu_screen;
+static lv_obj_t *classic_home, *zero_home;
+static void refresh_skin(void) {
+ lv_obj_set_hidden(classic_home,theme_is_zero());
+ lv_obj_set_hidden(zero_home,!theme_is_zero());
+}
 
 void main_menu_init(gui_config_t *cfg) {
 	// Music and Audiobooks both open with the card out or at a computer, and
@@ -32,5 +39,8 @@ void main_menu_init(gui_config_t *cfg) {
 		{"settings", &icon_menu_settings, &settings_screen},
 	};
 
-	gridpage_build(main_menu_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, false);
+	classic_home = gridpage_build(main_menu_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, false);
+ lv_obj_t **targets[]={&music_screen,&streaming_screen,&wireless_screen,&audiobooks_screen,&morepage_screen,&settings_screen};
+ zero_home=zero_home_create(main_menu_screen,cfg,targets);
+ refresh_skin(); theme_register_refresh(refresh_skin);
 }

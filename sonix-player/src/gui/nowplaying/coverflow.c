@@ -2074,7 +2074,7 @@ void coverflow_init(gui_config_t *cfg) {
 	back_card = lv_obj_create(back_veil);
 	lv_obj_add_style(back_card, &theme_style_card, 0);
 	lv_obj_set_size(back_card, CF_BACK_W, CF_BACK_H_MIN);
-	lv_obj_set_style_radius(back_card, CF_BACK_RADIUS, 0);
+	theme_card_shape(back_card, CF_BACK_RADIUS);
 	// theme_style_card sets three colours and nothing else, so what LVGL's own
 	// default put on the object -- a two-pixel border, a five-pixel radius, an
 	// outline on focus -- is still there until it is taken off by hand.

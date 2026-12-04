@@ -43,6 +43,7 @@ void music_tiles_move_in_use(music_tile_t tile, int position);
 bool music_tiles_move_hidden(music_tile_t tile, int position);
 
 // What a tile is called (a translation tag) and its picture.
+void music_open_tile(music_tile_t tile);
 const char *music_tile_tag(music_tile_t tile);
 const lv_image_dsc_t *music_tile_icon(music_tile_t tile);
 

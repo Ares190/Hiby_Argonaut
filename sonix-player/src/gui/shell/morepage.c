@@ -11,11 +11,19 @@
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
+#include "src/gui/streaming/streaming.h"
 
 lv_obj_t *morepage_screen;
+static lv_obj_t *section_grid;
+static void shown(lv_event_t *e) {
+ (void)e;
+ gridpage_hint_scroll(section_grid);
+}
 
 void morepage_init(gui_config_t *cfg) {
 	const grid_entry_t entries[] = {
+  // ZERO's main menu prioritizes playlists. Streaming stays one tap away here.
+  {"streaming", &icon_menu_streaming, &streaming_screen, NULL},
 		{"dac", &icon_menu_dac, &dacpage_screen, NULL},
 #if GB_CORE
 		// The Game Boy emulator. Present only when the binary was built with
@@ -39,7 +47,9 @@ void morepage_init(gui_config_t *cfg) {
 	// here is exactly the size of a tile there. The grid is laid out as full
 	// even with fewer entries, so the only tile sits where it would with six --
 	// top left -- instead of floating in the middle of a page of its own.
-	gridpage_build(morepage_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
+	section_grid=gridpage_build(morepage_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
+ gridpage_set_scrolling(section_grid);
+ lv_obj_add_event_cb(morepage_screen,shown,LV_EVENT_SCREEN_LOADED,NULL);
 
 	settingsrow_title(morepage_screen, cfg, "more");
 }

@@ -999,6 +999,11 @@ build_one() {
 	say "${YELLOW}###############################${NC}"
 	say ""
 
+	# Required by newer R1 updaters; same metadata as Sonix v1.3.3.
+	if [ "$MODEL_DIR" = R1 ]; then
+		printf 'compatibility=hiby_r1_x1600_auto_rf_auto\n' > "$OTA_DIR/ota_compatibility.in"
+	fi
+
 	step "[$MODEL_NAME] writing $(basename "$OUTPUT_UPT")"
 	rm -f "$OUTPUT_UPT"
 	"$ISO_TOOL" -o "$OUTPUT_UPT" -J -r "$WORK_DIR" > /dev/null 2>&1

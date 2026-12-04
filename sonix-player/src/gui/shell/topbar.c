@@ -576,11 +576,11 @@ static void refresh_play_icon(const device_state_t *state) {
 		return;
 	}
 
-	// The play glyph turns blue while the sound is leaving over Bluetooth, so a
-	// glance at the bar says where the music is going, not just that it is
-	// going. A fixed Bluetooth blue rather than the accent colour, because it
-	// means wireless, not active.
-	if (state->status == AUDIO_STATUS_PLAYING && bluetooth_audio_active()) {
+	// ZERO uses red for playback, including Bluetooth output. Classic keeps
+	// its original Bluetooth blue. A local colour also wins over artwork tint.
+	if (theme_is_zero() && state->status == AUDIO_STATUS_PLAYING) {
+		lv_obj_set_style_image_recolor(play_icon, theme()->accent, 0);
+	} else if (state->status == AUDIO_STATUS_PLAYING && bluetooth_audio_active()) {
 		lv_obj_set_style_image_recolor(play_icon, lv_color_make(0, 122, 255), 0);
 	} else {
 		lv_obj_remove_local_style_prop(play_icon, LV_STYLE_IMAGE_RECOLOR, 0);
@@ -753,6 +753,9 @@ void topbar_set_clock_position(int pos) {
 // hand, which has a light and a dark variant and would otherwise keep the one
 // from before the switch until the next poll.
 static void topbar_refresh_theme(void) {
+	device_state_t state;
+	device_state_get(&state);
+	refresh_play_icon(&state);
 	last_battery_percent = -2;
 	last_battery_charging = -1;
 	if (jack_timer) {

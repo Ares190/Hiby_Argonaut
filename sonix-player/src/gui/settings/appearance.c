@@ -1,4 +1,6 @@
 #include "appearance.h"
+#include "src/gui/zero/weather.h"
+#include "src/gui/zero/home_settings.h"
 
 #include <stdint.h>
 
@@ -81,6 +83,11 @@ static void text_size_cb(lv_event_t *e) {
 // quiet neutral, like libadwaita's suggested-action beside a regular button.
 static void refresh_buttons(void) {
 	bool dark = theme_is_dark();
+ bool zero = theme_is_zero();
+ if(tint_toggle) {
+  if(zero)lv_obj_add_state(tint_toggle,LV_STATE_DISABLED);
+  else lv_obj_remove_state(tint_toggle,LV_STATE_DISABLED);
+ }
 
 	lv_obj_t *on = dark ? btn_dark : btn_light;
 	lv_obj_t *off = dark ? btn_light : btn_dark;
@@ -99,6 +106,7 @@ static void refresh_accent_buttons(void) {
 		if (!btn_accent[i]) {
 			continue;
 		}
+		lv_obj_set_hidden(btn_accent[i],i>=theme_accent_count());
 		lv_obj_set_style_bg_color(btn_accent[i], theme_accent_preset(i), 0);
 		if (i == active_accent) {
 			lv_obj_set_style_border_width(btn_accent[i], 3, 0);
@@ -195,13 +203,15 @@ static lv_obj_t *make_choice(lv_obj_t *parent, const char *text, bool dark) {
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
 
-	// One tall card: the option's name on top, the two choices under it.
+ zero_home_settings_add(container,cfg);
+ zero_weather_settings(container,cfg);
+ // One tall card: the option's name on top, the two choices under it.
 	lv_obj_t *card = lv_obj_create(container);
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_gap(card, 18, 0);
@@ -232,8 +242,8 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_width(clock_card, lv_pct(100));
 	lv_obj_set_height(clock_card, LV_SIZE_CONTENT);
 	lv_obj_add_style(clock_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(clock_card, 12, 0);
-	lv_obj_set_style_border_width(clock_card, 0, 0);
+	theme_card_shape(clock_card, 12);
+
 	lv_obj_set_style_shadow_width(clock_card, 0, 0);
 	lv_obj_set_style_pad_all(clock_card, 20, 0);
 	lv_obj_set_style_pad_gap(clock_card, 18, 0);
@@ -270,8 +280,8 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_width(accent_card, lv_pct(100));
 	lv_obj_set_height(accent_card, LV_SIZE_CONTENT);
 	lv_obj_add_style(accent_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(accent_card, 12, 0);
-	lv_obj_set_style_border_width(accent_card, 0, 0);
+	theme_card_shape(accent_card, 12);
+
 	lv_obj_set_style_shadow_width(accent_card, 0, 0);
 	lv_obj_set_style_pad_all(accent_card, 20, 0);
 	lv_obj_set_style_pad_gap(accent_card, 18, 0);

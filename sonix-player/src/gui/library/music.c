@@ -1,4 +1,7 @@
 #include "music.h"
+#include "src/gui/zero/widgets.h"
+#include "src/gui/zero/design.h"
+#include "src/gui/fonts/fonts.h"
 
 #include "lvgl/lvgl.h"
 
@@ -45,6 +48,10 @@ static void open_playlists(void) { playlistpage_open(); }
 
 static lv_obj_t *tile_grid;
 static gui_config_t *grid_cfg;
+static lv_obj_t *settings_btn;
+static lv_obj_t *search_btn;
+static lv_obj_t *classic_hint_icon;
+static lv_obj_t *zero_hint_icon;
 
 // ---------------------------------------------------------------------------
 // Which tiles, in which order
@@ -231,6 +238,14 @@ bool music_tiles_move_hidden(music_tile_t tile, int position) {
 	return true;
 }
 
+void music_open_tile(music_tile_t tile) {
+ if(tile<0 || tile>=MUSIC_TILE_COUNT)return;
+ if(!gui_card_available() || (tile!=MUSIC_TILE_PLAYLISTS && tile!=MUSIC_TILE_BROWSE && !library_scan_running() && library_track_count()==0)) {
+  switch_screen(music_screen);return;
+ }
+ if(TILES[tile].entry.action)TILES[tile].entry.action();
+}
+
 const char *music_tile_tag(music_tile_t tile) {
 	return tile >= 0 && tile < MUSIC_TILE_COUNT ? TILES[tile].entry.label : "";
 }
@@ -251,6 +266,42 @@ void music_rebuild_tiles(void) {
 	// Tiles at the size of the other sections' six: past the third row the
 	// page scrolls.
 	gridpage_set_entries(tile_grid, grid_cfg, entries, in_use_n, 2, 3, true);
+ int top = settingsrow_content_top(grid_cfg);
+ bool zero = theme_is_zero();
+ lv_obj_set_pos(tile_grid,0,top);
+ lv_obj_set_height(tile_grid,grid_cfg->screen_height-top);
+ lv_obj_set_style_pad_all(tile_grid,zero?ZERO_MARGIN:grid_cfg->padding,0);
+ lv_obj_set_style_pad_gap(tile_grid,zero?ZERO_GAP:14,0);
+ lv_obj_set_style_bg_color(tile_grid,theme()->accent,LV_PART_SCROLLBAR);
+ if(zero) {
+  int w=(grid_cfg->screen_width-2*ZERO_MARGIN-ZERO_GAP)/2;
+  int h=ZERO_MUSIC_TILE_H+(fonts_large_text()?40:0);
+  for(int i=0;i<in_use_n;i++) {
+   lv_obj_t *tile=lv_obj_get_child(tile_grid,i);
+   lv_obj_t *old_icon=lv_obj_get_child(tile,0);
+   lv_obj_t *caption=lv_obj_get_child(tile,1);
+   lv_obj_set_hidden(old_icon,true);
+   lv_obj_set_layout(tile,LV_LAYOUT_NONE);
+   lv_obj_set_size(tile,w,h);
+   lv_obj_set_style_pad_all(tile,0,0);
+   lv_obj_set_style_radius(tile,18,0);
+   lv_obj_set_style_border_width(tile,1,0);
+   theme_zero_style(tile,LV_STYLE_BORDER_COLOR,ZERO_BORDER,0);
+   lv_obj_t *icon=zero_art(tile,ZERO_ICON_MUSIC_BASE+in_use[i],48,48);
+   lv_obj_set_pos(icon,16,14);
+   lv_obj_set_pos(caption,18,80);
+   lv_obj_set_size(caption,w-36,h-90);
+   lv_obj_set_style_text_font(caption,&font_ui_24,0);
+   lv_obj_set_style_text_align(caption,LV_TEXT_ALIGN_LEFT,0);
+   lv_label_set_long_mode(caption,LV_LABEL_LONG_DOT);
+   lv_obj_t *number=lv_label_create(tile);
+   lv_label_set_text_fmt(number,"%02d",(int)in_use[i]+1);
+   lv_obj_set_pos(number,w-44,14);
+   lv_obj_set_style_text_font(number,&font_ui_14,0);
+   theme_zero_style(number,LV_STYLE_TEXT_COLOR,ZERO_GREY,0);
+  }
+ }
+
 	lv_obj_scroll_to_y(tile_grid, 0, LV_ANIM_OFF);
 }
 
@@ -279,7 +330,7 @@ static lv_obj_t *more_hint;
 
 static void more_hint_exec(void *obj, int32_t y) {
 	lv_obj_set_style_translate_y(obj, y, 0);
-	lv_obj_set_style_image_opa(obj, (lv_opa_t)(LV_OPA_COVER - y * LV_OPA_COVER / MORE_HINT_TRAVEL), 0);
+	lv_obj_set_style_opa(obj, (lv_opa_t)(LV_OPA_COVER - y * LV_OPA_COVER / MORE_HINT_TRAVEL), 0);
 }
 
 static void more_hint_done(lv_anim_t *a) {
@@ -334,7 +385,7 @@ static void screen_loaded_cb(lv_event_t *e) {
 }
 
 // The corner buttons share everything but icon and action.
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph) {
+static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, int zero_mode) {
 	lv_obj_t *button = lv_btn_create(music_screen);
 	lv_obj_set_size(button, 56, 56);
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
@@ -347,8 +398,24 @@ static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t
 	lv_image_set_src(icon, glyph);
 	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_center(icon);
+ lv_obj_t *zero_icon=zero_art(button,zero_mode,48,48);
+ lv_obj_center(zero_icon);
+ lv_obj_set_hidden(icon,theme_is_zero());
+ lv_obj_set_hidden(zero_icon,!theme_is_zero());
 
 	return button;
+}
+
+static void refresh_music_skin(void) {
+ music_rebuild_tiles();
+ lv_obj_t *buttons[]={settings_btn,search_btn};
+ for(size_t i=0;i<sizeof(buttons)/sizeof(buttons[0]);i++) {
+  if(!buttons[i]) continue;
+  lv_obj_set_hidden(lv_obj_get_child(buttons[i],0),theme_is_zero());
+  lv_obj_set_hidden(lv_obj_get_child(buttons[i],1),!theme_is_zero());
+ }
+ if(classic_hint_icon) lv_obj_set_hidden(classic_hint_icon,theme_is_zero());
+ if(zero_hint_icon) lv_obj_set_hidden(zero_hint_icon,!theme_is_zero());
 }
 
 void music_init(gui_config_t *cfg) {
@@ -367,10 +434,10 @@ void music_init(gui_config_t *cfg) {
 	// Two buttons in the corner, so the heading has to be told to clear them.
 	settingsrow_title_corner_slots(settingsrow_title(music_screen, cfg, "music"), cfg, 2);
 
-	lv_obj_t *settings_btn = corner_button(cfg, 0, &icon_music_settings);
+	settings_btn = corner_button(cfg, 0, &icon_music_settings,5);
 	lv_obj_add_event_cb(settings_btn, switch_screen_cb, LV_EVENT_CLICKED, musicsettings_screen);
 
-	lv_obj_t *search_btn = corner_button(cfg, 1, &icon_search);
+	search_btn = corner_button(cfg, 1, &icon_search,ZERO_ICON_SEARCH);
 	lv_obj_add_event_cb(search_btn, search_cb, LV_EVENT_CLICKED, NULL);
 
 	empty_panel = gridpage_empty_panel(music_screen, cfg, &icon_music_note, "music_no_database", scan_cb);
@@ -380,12 +447,22 @@ void music_init(gui_config_t *cfg) {
 	// leaves the screen, and a child past the edge makes the screen itself
 	// scrollable -- its scrollbar came up over the page's for the length of the
 	// animation.
-	more_hint = lv_image_create(music_screen);
-	lv_image_set_src(more_hint, &icon_chevron_down);
-	lv_obj_add_style(more_hint, &theme_style_icon, 0);
+	more_hint = lv_obj_create(music_screen);
+ lv_obj_remove_style_all(more_hint);
+ lv_obj_set_size(more_hint,56,48);
+ lv_obj_set_scrollable(more_hint,false);
+ classic_hint_icon=lv_image_create(more_hint);
+ lv_image_set_src(classic_hint_icon,&icon_chevron_down);
+ lv_obj_add_style(classic_hint_icon,&theme_style_icon,0);
+ lv_obj_center(classic_hint_icon);
+ zero_hint_icon=zero_art(more_hint,ZERO_ICON_DOWN,48,48);
+ lv_obj_center(zero_hint_icon);
 	lv_obj_align(more_hint, LV_ALIGN_BOTTOM_MID, 0, -MORE_HINT_TRAVEL / 2);
 	lv_obj_set_clickable(more_hint, false);
 	lv_obj_set_floating(more_hint, true);
 	lv_obj_set_hidden(more_hint, true);
 	lv_obj_add_event_cb(music_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+ refresh_music_skin();
+ theme_register_refresh(refresh_music_skin);
+ fonts_register_change(music_rebuild_tiles);
 }

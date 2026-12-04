@@ -1,4 +1,8 @@
+#include "src/gui/zero/flow.h"
+#include "src/gui/zero/sport.h"
 #include "player.h"
+#include "src/gui/zero/widgets.h"
+#include "src/gui/zero/design.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -191,6 +195,8 @@ static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 static lv_obj_t *cover_panel;
 static lv_obj_t *cover_img;
 static lv_obj_t *cover_placeholder_icon;
+static lv_obj_t *zero_record_art;
+static bool lyrics_look_on;
 
 // Live mode (internet radio). A stream is not a track: it cannot be paused,
 // skipped or seeked, and it has no position and no length. Rather than leave
@@ -715,7 +721,7 @@ static void apply_playback_status(audio_status_t status) {
 	// it opens a fresh connection to the same one.
 	lv_image_set_src(play_btn_icon,
 					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
-	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+	lv_obj_set_style_image_recolor(play_btn_icon, theme_is_zero() ? lv_color_white() : chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
 	// Keep polling either way, just less often when nothing is playing. The
@@ -939,6 +945,7 @@ static void cover_show(bool have_cover) {
 		return;
 	}
 	bool studio = layout_studio_now;
+ if(zero_record_art) lv_obj_set_hidden(zero_record_art,!theme_is_zero() || have_cover || studio || live_mode);
 	if (have_cover && !studio) {
 		lv_obj_set_hidden(cover_img, false);
 	} else {
@@ -947,7 +954,7 @@ static void cover_show(bool have_cover) {
 	if (!cover_placeholder_icon) {
 		return;
 	}
-	if (!have_cover && !studio) {
+	if (!have_cover && !studio && (!theme_is_zero() || live_mode)) {
 		lv_obj_set_hidden(cover_placeholder_icon, false);
 	} else {
 		lv_obj_set_hidden(cover_placeholder_icon, true);
@@ -965,7 +972,7 @@ static void set_over_cover(bool on) {
 		if (!text_objs[i]) {
 			continue;
 		}
-		if (on) {
+		if (on && !theme_is_zero()) {
 			lv_obj_set_style_text_color(text_objs[i], lv_color_white(), 0);
 		} else {
 			lv_obj_remove_local_style_prop(text_objs[i], LV_STYLE_TEXT_COLOR, 0);
@@ -975,7 +982,7 @@ static void set_over_cover(bool on) {
 		if (!dim_objs[i]) {
 			continue;
 		}
-		if (on) {
+		if (on && !theme_is_zero()) {
 			lv_obj_set_style_text_color(dim_objs[i], lv_color_make(200, 200, 200), 0);
 		} else {
 			lv_obj_remove_local_style_prop(dim_objs[i], LV_STYLE_TEXT_COLOR, 0);
@@ -985,7 +992,7 @@ static void set_over_cover(bool on) {
 		if (!icon_objs[i]) {
 			continue;
 		}
-		if (on) {
+		if (on && !theme_is_zero()) {
 			lv_obj_set_style_image_recolor(icon_objs[i], lv_color_white(), 0);
 			lv_obj_set_style_image_recolor_opa(icon_objs[i], LV_OPA_COVER, 0);
 		} else {
@@ -1000,14 +1007,21 @@ static void set_over_cover(bool on) {
 	// invisible.
 	if (play_btn) {
 		bool white_disc = on || theme()->dark;
-		lv_obj_set_style_bg_color(play_btn, white_disc ? lv_color_white() : theme()->surface_pressed, 0);
+		lv_obj_set_style_bg_color(play_btn, theme_is_zero() ? theme()->accent : (white_disc ? lv_color_white() : theme()->surface_pressed), 0);
 		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
 	}
 	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+		lv_obj_set_style_image_recolor(play_btn_icon, theme_is_zero() ? lv_color_white() : chrome_accent(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 	}
 
+ // Flat black controls in ZERO, even when album artwork is present. The
+ // original backdrop and all layouts remain available in Classic.
+ if (player_menu && !layout_studio_now && !lyrics_look_on) {
+  if (theme_is_zero()) lv_obj_set_style_bg_image_opa(player_menu,LV_OPA_TRANSP,0);
+  else lv_obj_remove_local_style_prop(player_menu,LV_STYLE_BG_IMAGE_OPA,0);
+ }
+ if(progress_slider) lv_obj_set_style_shadow_width(progress_slider,theme_is_zero()?0:8,LV_PART_KNOB);
 	// The floating chevron parks over the artwork's top-left corner.
 	back_btn_over_cover(on);
 }
@@ -1103,6 +1117,7 @@ static lv_color_t alt_mark(void) { return tone_shaped(ALT_MARK_SAT, ALT_MARK_LUM
 // shade in all three, light enough to read over the dark backdrop every
 // arrangement puts behind a sleeve.
 static lv_color_t chrome_accent(void) {
+ if(theme_is_zero()) return theme()->accent;
 	if (layout_wave_now || (cover_accent && album_tone)) {
 		return alt_mark();
 	}
@@ -1122,7 +1137,7 @@ static void lyrics_repaint_lit(void);
 // moment can have moved: the play/pause disc and the repeat/shuffle mode.
 static void paint_transport_tint(void) {
 	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+		lv_obj_set_style_image_recolor(play_btn_icon, theme_is_zero() ? lv_color_white() : chrome_accent(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 	}
 	if (repeat_btn_icon) {
@@ -1564,6 +1579,15 @@ static void lyrics_request(const device_state_t *state) {
 	}
 }
 
+const lyrics_t *player_lyrics_snapshot(bool *loaded,unsigned *revision) {
+ device_state_t state;device_state_get(&state);
+ bool eligible=playing_local_file(&state) && state.current_file[0];
+ if(eligible)lyrics_request(&state);
+ if(revision)*revision=lyrics_generation;
+ if(loaded)*loaded=!eligible || lyrics_loaded;
+ return eligible && lyrics_loaded ? &lyrics_cur : NULL;
+}
+
 // Brings `label` to the middle of the column, always in the same short time
 // whatever the distance, so the words step up like a typewriter's paper.
 static void lyrics_centre(lv_obj_t *label) {
@@ -1686,7 +1710,6 @@ static void lyrics_head_sync(void) {
 // processor cannot keep up with. Only with a picture to show; without one the
 // page keeps its own background, whole, and the words take the theme's
 // colours.
-static bool lyrics_look_on;
 
 static void lyrics_look(bool on) {
 	if (layout_studio_now) {
@@ -1710,6 +1733,9 @@ static void lyrics_look(bool on) {
 		lv_obj_remove_local_style_prop(player_menu, LV_STYLE_BG_IMAGE_OPA, 0);
 	}
 	lyrics_look_on = on;
+ if (!on && !layout_studio_now && theme_is_zero()) {
+  lv_obj_set_style_bg_image_opa(player_menu,LV_OPA_TRANSP,0);
+ }
 	// The words are white over a blurred sleeve, and in the theme's own
 	// colour over the page's own background where there is no picture.
 	lv_color_t ink = lyrics_backdrop() ? lv_color_white() : theme()->text_primary;
@@ -1841,6 +1867,7 @@ static void lyrics_progress_apply(int32_t progress) {
 	}
 	lyrics_shift(cover_img, away);
 	lyrics_shift(cover_placeholder_icon, away);
+	lyrics_shift(zero_record_art, away);
 	if (!layout_alt_now) {
 		return; // the names stay in their row below the sleeve
 	}
@@ -3023,7 +3050,7 @@ static void update_layout(const device_state_t *state) {
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
+	bool studio = false; // layout value 2 now opens FLOW; the hidden sheet keeps its standard controls.
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
 
@@ -3257,6 +3284,7 @@ static void reload_cover(const char *filepath) {
 	// Detach the old pixels before freeing them, so nothing can draw from a
 	// buffer that's already gone. The placeholder covers the gap while the
 	// worker decodes.
+	flow_cover_update(NULL);
 	lv_image_set_src(cover_img, NULL);
 	lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
 	// The blur of the picture going away goes with it, from behind the words
@@ -3406,7 +3434,8 @@ static void apply_cover_result(void) {
 		current_cover = new_cover;
 		current_cover.dsc.data = current_cover.pixels; // struct moved, buffer didn't
 
-		lv_image_set_src(cover_img, &current_cover.dsc);
+		flow_cover_update(&current_cover.dsc);
+	lv_image_set_src(cover_img, &current_cover.dsc);
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
 		lv_obj_center(cover_img);
 
@@ -3511,6 +3540,7 @@ static void player_refresh_theme(void) {
 	cover_set_backdrop_light(false);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
+	cover_show(current_cover.pixels != NULL);
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
 	update_repeat_button();
 	update_speed_button();
@@ -4497,6 +4527,46 @@ static void repeat_btn_event_cb(lv_event_t *e) {
 	update_repeat_button();
 }
 
+// Sport uses the same actions and current glyphs, without opening another
+// player view or maintaining a second playback-mode state.
+void player_aux_mode_event(lv_event_t *e) {
+ if (switcher_back_drag_active()) return;
+ if (audiobook_mode || podcast_mode) speed_btn_event_cb(e);
+ else repeat_btn_event_cb(e);
+}
+void player_aux_more_event(lv_event_t *e) {
+ if (!switcher_back_drag_active()) more_btn_event_cb(e);
+}
+void player_aux_refresh(lv_obj_t *mode_button,lv_obj_t *mode_icon,
+                        lv_obj_t *more_button,lv_obj_t *more_icon) {
+ bool spoken=audiobook_mode || podcast_mode;
+ lv_obj_t *source=spoken ? speed_btn_obj : repeat_btn_obj;
+ lv_obj_t *source_icon=spoken ? speed_btn_icon : repeat_btn_icon;
+ lv_obj_set_hidden(mode_button,!source || lv_obj_is_hidden(source));
+ lv_obj_set_hidden(more_button,!more_btn_obj || lv_obj_is_hidden(more_btn_obj));
+ if(source) {
+  if(lv_obj_has_state(source,LV_STATE_DISABLED))lv_obj_add_state(mode_button,LV_STATE_DISABLED);
+  else lv_obj_remove_state(mode_button,LV_STATE_DISABLED);
+ }
+ if(more_btn_obj) {
+  if(lv_obj_has_state(more_btn_obj,LV_STATE_DISABLED))lv_obj_add_state(more_button,LV_STATE_DISABLED);
+  else lv_obj_remove_state(more_button,LV_STATE_DISABLED);
+ }
+ lv_obj_t *destinations[]={mode_icon,more_icon};
+ lv_obj_t *sources[]={source_icon,more_btn_icon};
+ for(size_t i=0;i<2;i++) {
+  if(!sources[i])continue;
+  const void *image=lv_image_get_src(sources[i]);
+  if(lv_image_get_src(destinations[i])!=image)lv_image_set_src(destinations[i],image);
+  lv_color_t color=lv_obj_get_style_image_recolor(sources[i],0);
+  if(!lv_color_eq(lv_obj_get_style_image_recolor(destinations[i],0),color))
+   lv_obj_set_style_image_recolor(destinations[i],color,0);
+  lv_opa_t opacity=lv_obj_get_style_image_recolor_opa(sources[i],0);
+  if(lv_obj_get_style_image_recolor_opa(destinations[i],0)!=opacity)
+   lv_obj_set_style_image_recolor_opa(destinations[i],opacity,0);
+ }
+}
+
 static void progress_slider_event_cb(lv_event_t *e) {
 	lv_event_code_t code = lv_event_get_code(e);
 
@@ -4831,6 +4901,16 @@ void player_set_statusbar_always(bool on) {
 }
 
 void player_sheet_open(bool animate) {
+ if(layout_choice==PLAYER_LAYOUT_FLOW && !btreceiver_is_active()){player_sheet_close(false);flow_open();return;}
+	if (layout_choice == PLAYER_LAYOUT_SPORT && !btreceiver_is_active()) {
+		player_sheet_close(false);
+		sport_open();
+		return;
+	}
+	player_sheet_open_full(animate);
+}
+
+void player_sheet_open_full(bool animate) {
 	// Nothing to show while another mode owns the sound: the sheet is about a
 	// track this player is playing, and in Bluetooth receiver mode the track is
 	// on somebody else's machine. Refusing to open is the honest answer -- an
@@ -4950,7 +5030,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 
 		drag_committed = false;
 
-		if (opening) {
+		if (opening && layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW) {
 			// It has to be on screen to be dragged, even if only by a pixel.
 			lv_obj_set_hidden(player_screen, false);
 			lv_obj_move_background(player_screen);
@@ -4988,7 +5068,8 @@ static void sheet_drag_cb(lv_event_t *e) {
 			drag_committed = true;
 		}
 
-		sheet_move_to(drag_origin_x + dx, false);
+		if (!opening || (layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW))
+			sheet_move_to(drag_origin_x + dx, false);
 		return;
 	}
 
@@ -5086,6 +5167,8 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
 void player_init(gui_config_t *cfg) {
+	sport_init(cfg);
+ flow_init(cfg);
 	// The artwork decodes on the shared worker; make sure it exists before
 	// the first track can be started. Safe to call more than once.
 	coverloader_start();
@@ -5512,6 +5595,9 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_recolor(cover_placeholder_icon, theme()->text_secondary, 0);
 	lv_obj_set_style_image_recolor_opa(cover_placeholder_icon, LV_OPA_COVER, 0);
 	lv_obj_center(cover_placeholder_icon);
+ zero_record_art=zero_art(cover_panel,7,cover_size,cover_size);
+ lv_obj_center(zero_record_art);
+ lv_obj_set_hidden(zero_record_art,!theme_is_zero());
 
 	// Where the title and the star go in the alternative layout: two pills in
 	// one bottom corner of the sleeve and a disc in the other. Built empty and
@@ -5697,12 +5783,15 @@ void player_init(gui_config_t *cfg) {
 	// exists.
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
 	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
+					: (saved == (int)PLAYER_LAYOUT_SPORT) ? PLAYER_LAYOUT_SPORT
 					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
 																: PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;
 	apply_layout();
+ set_over_cover(chrome_over_cover);
+ cover_show(current_cover.pixels != NULL);
 
 	theme_register_refresh(player_refresh_theme);
 }

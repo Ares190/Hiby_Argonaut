@@ -3373,8 +3373,8 @@ static lv_obj_t *play_menu_row(lv_obj_t *parent, const char *text, lv_event_cb_t
 	lv_obj_set_size(row, lv_pct(100), 76);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, 12, 0);
-	lv_obj_set_style_border_width(row, 0, 0);
+	theme_card_shape(row, 12);
+
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 16, 0);
 	lv_obj_set_scrollable(row, false);
@@ -3848,6 +3848,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 		lv_obj_set_x(row->button, 0);
 		lv_obj_add_style(row->button, &theme_style_card, 0);
 		lv_obj_add_style(row->button, &style_row, 0);
+		theme_card_shape(row->button, 12);
 		lv_obj_add_style(row->button, &theme_style_card_pressed, LV_STATE_PRESSED);
 		lv_obj_set_hidden(row->button, true);
 		lv_obj_set_event_bubble(row->button, true); // so the player sheet can be dragged in
@@ -4152,6 +4153,7 @@ static int tint_luma(lv_color_t c) { return (c.red * 299 + c.green * 587 + c.blu
 // Works the page's colours out of the sleeve on the head. False when there is
 // no sleeve to take them from.
 static bool tint_from_cover(panel_t *p) {
+ if(theme_is_zero()) return false;
 	if (!p->head_has_cover) {
 		return false;
 	}
@@ -4349,6 +4351,8 @@ static void head_clear(panel_t *p) {
 // play button, so it is painted again after a change of theme.
 static void head_theme_refresh(void) {
 	if (panel_tracks.head) {
+  panel_tracks.tinted=tint_from_cover(&panel_tracks);
+  page_paint(&panel_tracks);
 		head_paint(&panel_tracks);
 	}
 }

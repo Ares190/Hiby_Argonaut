@@ -1,4 +1,6 @@
 #include "powermenu.h"
+#include "src/gui/shell/theme.h"
+#include "src/gui/zero/design.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +45,7 @@
 
 #define CANCEL_SIZE 76
 
-static lv_obj_t *panel;
+static lv_obj_t *panel,*cancel_button,*cancel_image,*cancel_caption;
 
 typedef struct {
 	lv_obj_t *pill; // the visible track
@@ -253,6 +255,32 @@ static void make_slide(lv_obj_t *parent, slide_t *s, const lv_image_dsc_t *icon,
 	slide_track_knob(s);
 }
 
+static void refresh_power_skin(void) {
+ bool zero=theme_is_zero();
+ if(panel)lv_obj_set_style_bg_color(panel,zero?theme()->screen_bg:lv_color_black(),0);
+ if(cancel_button) {
+  lv_obj_set_style_bg_color(cancel_button,zero?theme()->surface_pressed:lv_color_white(),0);
+  lv_obj_set_style_bg_opa(cancel_button,zero?LV_OPA_COVER:LV_OPA_30,0);
+ }
+ if(cancel_image)lv_obj_set_style_image_recolor(cancel_image,zero?theme()->text_primary:lv_color_white(),0);
+ if(cancel_caption)lv_obj_set_style_text_color(cancel_caption,zero?theme()->text_primary:lv_color_white(),0);
+
+ slide_t *slides[]={&slide_off,&slide_reboot};
+ for(size_t i=0;i<sizeof(slides)/sizeof(slides[0]);i++) {
+  slide_t *s=slides[i];if(!s->pill)continue;
+  lv_obj_set_style_bg_color(s->pill,theme_is_zero()?theme()->surface:lv_color_white(),0);
+  lv_obj_set_style_bg_opa(s->pill,theme_is_zero()?LV_OPA_COVER:LV_OPA_20,0);
+  lv_obj_set_style_border_width(s->pill,theme_is_zero()?1:0,0);
+  lv_obj_set_style_border_color(s->pill,zero?theme_zero_color(ZERO_BORDER):lv_color_hex(0x303030),0);
+  lv_obj_set_style_text_color(s->label,zero?theme()->text_primary:lv_color_white(),0);
+  lv_obj_set_style_shadow_width(s->slider,theme_is_zero()?0:10,LV_PART_KNOB);
+ }
+ if(slide_reboot.knob_icon)lv_obj_set_style_image_recolor(slide_reboot.knob_icon,
+  theme_is_zero()?theme_zero_color(ZERO_GREY):lv_color_make(0,122,255),0);
+ if(slide_off.knob_icon)lv_obj_set_style_image_recolor(slide_off.knob_icon,
+  theme_is_zero()?theme_zero_color(ZERO_RED):lv_color_make(224,27,36),0);
+}
+
 void powermenu_init(gui_config_t *cfg) {
 	panel = lv_obj_create(lv_layer_top());
 	lv_obj_set_size(panel, cfg->screen_width, cfg->screen_height);
@@ -287,7 +315,7 @@ void powermenu_init(gui_config_t *cfg) {
 
 	// Cancel: a round button at the bottom centre that goes red under the
 	// finger, with its label floating underneath.
-	lv_obj_t *cancel = lv_btn_create(panel);
+	lv_obj_t *cancel = lv_btn_create(panel);cancel_button=cancel;
 	lv_obj_set_size(cancel, CANCEL_SIZE, CANCEL_SIZE);
 	lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, -84);
 	lv_obj_set_style_radius(cancel, LV_RADIUS_CIRCLE, 0);
@@ -299,16 +327,18 @@ void powermenu_init(gui_config_t *cfg) {
 	lv_obj_set_style_shadow_width(cancel, 0, 0);
 	lv_obj_add_event_cb(cancel, cancel_cb, LV_EVENT_CLICKED, NULL);
 
-	lv_obj_t *cancel_icon = lv_image_create(cancel);
+	lv_obj_t *cancel_icon = lv_image_create(cancel);cancel_image=cancel_icon;
 	lv_image_set_src(cancel_icon, &icon_close);
 	lv_obj_set_style_image_recolor(cancel_icon, lv_color_white(), 0);
 	lv_obj_set_style_image_recolor_opa(cancel_icon, LV_OPA_COVER, 0);
 	lv_obj_center(cancel_icon);
 
-	lv_obj_t *cancel_label = lv_label_create(panel);
+	lv_obj_t *cancel_label = lv_label_create(panel);cancel_caption=cancel_label;
 	lv_label_set_text(cancel_label, tr("cancel"));
 	lv_obj_set_style_text_font(cancel_label, &font_ui_24, 0);
 	lv_obj_set_style_text_color(cancel_label, lv_color_white(), 0);
 	lv_obj_align(cancel_label, LV_ALIGN_BOTTOM_MID, 0, -44);
 
+ refresh_power_skin();
+ theme_register_refresh(refresh_power_skin);
 }

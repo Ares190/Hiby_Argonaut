@@ -59,6 +59,13 @@ void theme_apply_slider_knob(lv_obj_t *slider);
 // Builds the shared styles. Call once, before any screen is created.
 void theme_init(void);
 
+// Shared geometry for cards/controls. Classic keeps each original radius;
+// ZERO uses quiet outlines and larger corners. No per-widget refresh timers.
+void theme_card_shape(lv_obj_t *obj, int classic_radius);
+void theme_control_shape(lv_obj_t *obj, int classic_radius);
+extern lv_style_t theme_style_scrollbar;
+extern lv_style_t theme_style_knob_shadow;
+
 // Call with the page about to be put on screen. A theme, accent or tint change
 // walks only the page the user is looking at; this is what walks a page that
 // was hidden when the palette moved, and does nothing when it was not.
@@ -70,9 +77,19 @@ bool theme_is_dark(void);
 // Switches between the two presets and repaints the UI.
 void theme_toggle(void);
 
+// Independent skin; Classic retains its own dark/light/accent/tint settings.
+bool theme_is_zero(void);
+void theme_set_zero(bool enabled);
+
 // The accent colour, chosen from a fixed set of presets (Appearance > Accent
 // colour): 0 blue (default), 1 orange, 2 yellow, 3 green, 4 purple, 5 pink.
 // Applies to both dark and light palettes, persists in the config.
+// ZERO uses five accents; Classic retains its six original presets.
+int theme_accent_count(void);
+// Role colours and shared styles for the custom vector screens.
+lv_color_t theme_zero_color(uint32_t role);
+void theme_zero_style(lv_obj_t *obj, lv_style_prop_t prop, uint32_t role, lv_style_selector_t selector);
+
 #define THEME_ACCENT_COUNT 6
 lv_color_t theme_accent_preset(int index);
 int theme_get_accent(void);

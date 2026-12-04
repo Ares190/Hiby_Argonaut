@@ -43,3 +43,12 @@ sonix-packer/r1_original.upt
 sonix-packer/sonix_launch
 
 sonix-player/tmp/
+
+sonix-player/build_preview/
+sonix-player/build_downloads/
+sonix-player/build_toolchain/
+artifacts/
+
+# Local Python validation caches
+__pycache__/
+*.pyc

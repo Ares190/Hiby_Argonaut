@@ -324,6 +324,19 @@ buildtool() {
 # ----------------------------------------------------------------------
 # Main Hiby toolchain builder
 # ----------------------------------------------------------------------
+apply_toolchain_patch() {
+    local tree="$1" patch_file="$2"
+    local stamp="$tree/.sonix-applied-${patch_file##*/}"
+    if [ -f "$stamp" ]; then
+        echo "ROCKBOXDEV: patch already applied: ${patch_file##*/}"
+        return
+    fi
+    # Source trees in the Linux volume are extracted afresh from tarballs.
+    # Record successful application so a failed later step can be retried.
+    (cd "$tree" && patch --batch --forward -p1 < "$patch_file") || return 1
+    touch "$stamp"
+}
+
 build_hiby_toolchain() {
     local target="mipsel-rockbox-linux-gnu"
     local sysroot="$HOST_PREFIX/$target/sysroot"
@@ -367,15 +380,15 @@ build_hiby_toolchain() {
     # Apply patches
     for p in $binutils_patches; do
         echo "ROCKBOXDEV: applying binutils patch $p"
-        (cd "$builddir/binutils-$binutils_ver" && patch -p1 < "$patch_dir/$p") || exit
+        apply_toolchain_patch "$builddir/binutils-$binutils_ver" "$patch_dir/$p" || exit
     done
     for p in $glibc_patches; do
         echo "ROCKBOXDEV: applying glibc patch $p"
-        (cd "$builddir/glibc-$glibc_ver" && patch -p1 < "$patch_dir/$p") || exit
+        apply_toolchain_patch "$builddir/glibc-$glibc_ver" "$patch_dir/$p" || exit
     done
     for p in $linux_patches; do
         echo "ROCKBOXDEV: applying linux patch $p"
-        (cd "$builddir/linux-$linux_ver" && patch -p1 < "$patch_dir/$p") || exit
+        apply_toolchain_patch "$builddir/linux-$linux_ver" "$patch_dir/$p" || exit
     done
 
     # 1. Binutils
@@ -427,6 +440,13 @@ build_hiby_toolchain() {
     prefix="/usr" \
     buildtool "alsa-lib" "$alsalib_ver" \
         "--host=$target --disable-python" "" "install DESTDIR=$sysroot"
+
+    # The player links ALSA but uses its own D-Bus client (dbuslite), not
+    # GLib/libdbus. Keep the optional full library bootstrap for other uses.
+    if [ "${RBDEV_PLAYER_ONLY:-0}" = "1" ]; then
+        echo "ROCKBOXDEV: player toolchain complete (GCC, glibc, ALSA)."
+        return
+    fi
 
     # 7. libffi
     getfile_ex "libffi-$libffi_ver.tar.gz" "libffi-$libffi_ver.tar.gz" \

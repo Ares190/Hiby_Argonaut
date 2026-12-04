@@ -216,7 +216,7 @@ static void drag_cb(lv_event_t *e) {
 		drag_ghost = lv_obj_create(drag_layer);
 		lv_obj_set_size(drag_ghost, lv_obj_get_width(entries[index].row), ROW_HEIGHT);
 		lv_obj_add_style(drag_ghost, &theme_style_card, 0);
-		lv_obj_set_style_radius(drag_ghost, ROW_RADIUS, 0);
+		theme_card_shape(drag_ghost, ROW_RADIUS);
 		lv_obj_set_style_border_width(drag_ghost, 2, 0);
 		lv_obj_set_style_border_color(drag_ghost, theme()->accent, 0);
 		lv_obj_set_style_shadow_width(drag_ghost, 0, 0);
@@ -300,8 +300,8 @@ void kblayoutpage_init(gui_config_t *cfg) {
 		lv_obj_set_size(row, width, ROW_HEIGHT);
 		lv_obj_set_x(row, 0);
 		lv_obj_add_style(row, &theme_style_card, 0);
-		lv_obj_set_style_radius(row, ROW_RADIUS, 0);
-		lv_obj_set_style_border_width(row, 0, 0);
+		theme_card_shape(row, ROW_RADIUS);
+
 		lv_obj_set_style_shadow_width(row, 0, 0);
 		lv_obj_set_style_pad_hor(row, 20, 0);
 		lv_obj_set_scrollable(row, false);

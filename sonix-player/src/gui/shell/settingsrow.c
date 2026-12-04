@@ -1,3 +1,4 @@
+#include "src/gui/zero/dotfont.h"
 #include "settingsrow.h"
 
 // LVGL 9.2 made lv_event_t opaque and moved its fields here. This file swaps
@@ -92,6 +93,7 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 
 	if (title_count == 0) {
 		fonts_register_change(refit_titles);
+        theme_register_refresh(refit_titles);
 	}
 	if (title_count < SETTINGSROW_MAX_TITLES) {
 		titles[title_count++] = label;
@@ -137,6 +139,7 @@ lv_obj_t *settingsrow_page(lv_obj_t *screen, gui_config_t *cfg, const char *titl
 	lv_obj_set_style_border_width(container, 0, 0);
 	lv_obj_set_style_radius(container, 0, 0);
 	lv_obj_set_style_pad_hor(container, cfg->padding, 0);
+	lv_obj_add_style(container, &theme_style_scrollbar, LV_PART_SCROLLBAR);
 	lv_obj_set_flex_flow(container, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_style_pad_gap(container, ROW_GAP, 0);
@@ -176,6 +179,24 @@ static void fit_title(lv_obj_t *label, int width) {
 	if (!text || !text[0] || width <= 0) {
 		return;
 	}
+
+    // Dot headings for short Latin/Cyrillic labels; large text and other
+    // writing systems keep the standard font and its complete coverage.
+    bool supported=true;
+    for(const unsigned char *p=(const unsigned char *)text;*p;) {
+        if(*p<0x80) {p++;continue;}
+        if((*p==0xD0 || *p==0xD1) && p[1]>=0x80 && p[1]<=0xBF) {p+=2;continue;}
+        supported=false;break;
+    }
+    if(theme_is_zero() && !fonts_large_text() && supported) {
+        lv_point_t size;
+        lv_text_get_size(&size,text,&zero_font_dot,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        if(size.x<=width) {
+            lv_obj_set_style_text_font(label,&zero_font_dot,0);
+            lv_obj_set_height(label,lv_font_get_line_height(&zero_font_dot));
+            return;
+        }
+    }
 
 	for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]); i++) {
 		lv_point_t size;
@@ -295,8 +316,8 @@ static lv_obj_t *make_card(lv_obj_t *parent, const char *name, lv_obj_t **value_
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, height);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, ROW_RADIUS, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, ROW_RADIUS);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_hor(card, 20, 0);
 	lv_obj_set_style_pad_ver(card, 14, 0);
@@ -369,7 +390,7 @@ static lv_obj_t *make_slider(lv_obj_t *card, int steps, lv_event_cb_t cb) {
 		built_sliders[built_slider_count++] = slider;
 	}
 	lv_obj_set_style_pad_all(slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(slider, 8, LV_PART_KNOB);
+	lv_obj_add_style(slider,&theme_style_knob_shadow,LV_PART_KNOB);
 	lv_obj_set_style_shadow_opa(slider, LV_OPA_30, LV_PART_KNOB);
 	lv_obj_set_style_shadow_color(slider, lv_color_black(), LV_PART_KNOB);
 	lv_obj_set_style_shadow_offset_y(slider, 1, LV_PART_KNOB);
@@ -700,7 +721,7 @@ lv_obj_t *settingsrow_add(lv_obj_t *parent, const char *name, lv_obj_t **value_o
 	lv_obj_set_height(row, ROW_HEIGHT);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(row, ROW_RADIUS, 0);
+	theme_card_shape(row, ROW_RADIUS);
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 20, 0);
 	// Presses bubble up to the page container, so the swipe-back drag can start
@@ -800,8 +821,8 @@ lv_obj_t *settingsrow_toggle_pills(lv_obj_t *parent, const char *title, lv_event
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 18, 0);
@@ -857,8 +878,8 @@ lv_obj_t *settingsrow_pills(lv_obj_t *parent, const char *title, lv_obj_t **pill
 	lv_obj_set_width(card, lv_pct(100));
 	lv_obj_set_height(card, LV_SIZE_CONTENT);
 	lv_obj_add_style(card, &theme_style_card, 0);
-	lv_obj_set_style_radius(card, 12, 0);
-	lv_obj_set_style_border_width(card, 0, 0);
+	theme_card_shape(card, 12);
+
 	lv_obj_set_style_shadow_width(card, 0, 0);
 	lv_obj_set_style_pad_all(card, 20, 0);
 	lv_obj_set_style_pad_row(card, 18, 0);
@@ -891,9 +912,9 @@ static lv_obj_t *pill_make(lv_obj_t *parent, const char *label_text, int value, 
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, 56);
 	lv_obj_set_style_pad_hor(btn, 26, 0);
-	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0); // Adwaita pill button
+	theme_control_shape(btn, LV_RADIUS_CIRCLE);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
+
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, (void *)(intptr_t)value);
 
 	lv_obj_t *label = lv_label_create(btn);

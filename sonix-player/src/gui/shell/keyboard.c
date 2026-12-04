@@ -1312,8 +1312,8 @@ static lv_obj_t *kb_make_key(lv_obj_t *row, int width, lv_event_cb_t cb, void *u
 	}
 	lv_obj_add_style(btn, &theme_style_card, 0);
 	lv_obj_add_style(btn, &theme_style_card_pressed, LV_STATE_PRESSED);
-	lv_obj_set_style_radius(btn, 10, 0);
-	lv_obj_set_style_border_width(btn, 0, 0);
+	theme_card_shape(btn, 10);
+
 	lv_obj_set_style_shadow_width(btn, 2, 0);
 	lv_obj_set_style_shadow_opa(btn, LV_OPA_20, 0);
 	lv_obj_set_style_shadow_color(btn, lv_color_black(), 0);
@@ -1796,8 +1796,8 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->preview = lv_obj_create(parent);
 	lv_obj_set_size(kb->preview, key_w + 22, row_h + 12);
 	lv_obj_add_style(kb->preview, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->preview, 12, 0);
-	lv_obj_set_style_border_width(kb->preview, 0, 0);
+	theme_card_shape(kb->preview, 12);
+
 	lv_obj_set_style_shadow_width(kb->preview, 14, 0);
 	lv_obj_set_style_shadow_opa(kb->preview, LV_OPA_30, 0);
 	lv_obj_set_style_shadow_color(kb->preview, lv_color_black(), 0);
@@ -1818,8 +1818,8 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->variants = lv_obj_create(parent);
 	lv_obj_set_size(kb->variants, LV_SIZE_CONTENT, row_h + 12);
 	lv_obj_add_style(kb->variants, &theme_style_card, 0);
-	lv_obj_set_style_radius(kb->variants, 12, 0);
-	lv_obj_set_style_border_width(kb->variants, 0, 0);
+	theme_card_shape(kb->variants, 12);
+
 	lv_obj_set_style_shadow_width(kb->variants, 14, 0);
 	lv_obj_set_style_shadow_opa(kb->variants, LV_OPA_30, 0);
 	lv_obj_set_style_shadow_color(kb->variants, lv_color_black(), 0);

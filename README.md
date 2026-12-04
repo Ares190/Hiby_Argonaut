@@ -1,4 +1,10 @@
-﻿# Sonix Player
+# SONIX ZERO
+
+SONIX ZERO is a custom interface for the HiBy R1 based on Sonix Player.
+See the [SONIX ZERO documentation](docs/sonix-zero/README.md) for the interface,
+macOS preview and microSD test setup. The current R1 firmware build still needs
+hardware testing. The download link in the upstream instructions below points
+to Sonix Player's own releases.
 
 > [!Note]
 > Huge thanks for Jepl4r/M4ttia for being the one to start this project!
