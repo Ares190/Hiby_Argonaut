@@ -331,9 +331,24 @@ void flow_init(gui_config_t *cfg) {
  }
  lyrics_note=text(lyrics_view,"",0,12,w,&font_ui_22,ZERO_GREY);lv_label_set_long_mode(lyrics_note,LV_LABEL_LONG_WRAP);
  lv_obj_add_event_cb(lyrics_view,lyrics_scroll,LV_EVENT_SCROLL,NULL);
- lv_obj_add_event_cb(lyrics_view,lyrics_scroll,LV_EVENT_SCROLL_BEGIN,NULL);switcher_attach_back_gesture(lyrics_view);
+ lv_obj_add_event_cb(lyrics_view,lyrics_scroll,LV_EVENT_SCROLL_BEGIN,NULL);
+ switcher_attach_back_gesture(lyrics_view);
  switcher_attach_back_gesture(screen);switcher_attach_back_gesture(viewport);
  timer=lv_timer_create(tick,1000,NULL);lv_timer_pause(timer);
  lv_obj_add_event_cb(screen,shown,LV_EVENT_SCREEN_LOADED,NULL);lv_obj_add_event_cb(screen,hidden,LV_EVENT_SCREEN_UNLOADED,NULL);
 }
+bool flow_is_visible(void){return screen && lv_screen_active()==screen;}
+// The words tab, for the menu's online search: the results page comes back
+// here and the saved lyrics show in its place, the queue tab left as it was.
+void flow_lyrics_show(void) {
+	if(!screen)return;
+	lyrics_mode=true;
+	refresh();
+}
+void flow_close(void) {
+	if (screen && lv_screen_active() == screen) {
+		back_btn_cb(NULL);
+	}
+}
+
 void flow_open(void){if(!screen || lv_screen_active()==screen)return;if(player_sheet_is_open())player_sheet_close(false);switch_screen(screen);}

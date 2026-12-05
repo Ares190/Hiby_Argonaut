@@ -11,6 +11,9 @@
 #include "src/gui/shell/icons.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/zero/flow.h"
+#include "src/gui/zero/sport.h"
+#include "src/gui/zero/tape.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/streaming/qobuzpage.h"
 #include "src/gui/streaming/tidalpage.h"
@@ -1702,12 +1705,74 @@ void trackmenu_open_queue(void) {
 	switcher_set_player_return(queue_screen);
 }
 
+// The row of playback arrangements: Standard, Waveform, FLOW, Sport, TAPE,
+// with a tick on the one in force. Shared by every menu that offers it.
+static lv_obj_t *menu_anchor;
+
+static void playback_mode_pick_cb(void *user) {
+	int chosen = (int)(intptr_t)user;
+	if (chosen == (int)player_layout_get()) {
+		return;
+	}
+	// A full-screen view is replaced, not stacked: leaving the old one first
+	// keeps Back from returning to the view that was just left, which used to
+	// look like the mode had changed back on its own.
+	if (tape_is_visible()) {
+		tape_close();
+	} else if (flow_is_visible()) {
+		flow_close();
+	} else if (sport_is_visible()) {
+		sport_close();
+	}
+	player_layout_set((player_layout_t)chosen);
+	if (chosen == PLAYER_LAYOUT_TAPE) {
+		tape_open();
+		return;
+	}
+	if (chosen == PLAYER_LAYOUT_FLOW) {
+		flow_open();
+		return;
+	}
+	if (chosen == PLAYER_LAYOUT_SPORT) {
+		sport_open();
+		return;
+	}
+	player_sheet_open(true);
+}
+
+void trackmenu_playback_mode(lv_obj_t *anchor) {
+	static const char *const labels[] = {"musicsettings_layout_standard", "musicsettings_layout_alternative",
+										 "FLOW", "zero_sport", "TAPE"};
+	static const int values[] = {PLAYER_LAYOUT_STANDARD, PLAYER_LAYOUT_ALTERNATIVE, PLAYER_LAYOUT_FLOW,
+								 PLAYER_LAYOUT_SPORT, PLAYER_LAYOUT_TAPE};
+	popover_item_t items[5];
+	for (int i = 0; i < 5; i++) {
+		items[i].label = labels[i];
+		items[i].action = playback_mode_pick_cb;
+		items[i].user = (void *)(intptr_t)values[i];
+		items[i].checked = player_layout_get() == values[i];
+	}
+	popover_show(anchor, items, 5);
+}
+
+static void playback_mode_cb(void *user) {
+	(void)user;
+	trackmenu_playback_mode(menu_anchor);
+}
+
 static void open_details_cb(void *user) {
 	(void)user;
 	details_path[0] = '\0'; // the playing track
 	player_sheet_close(false);
 	switch_screen(details_screen);
 	switcher_set_player_return(details_screen);
+}
+
+// The lyrics LRCLIB has for the track playing, the same search the player's
+// lyrics page offers; FLOW brings its words tab up first.
+static void lyrics_online_cb(void *user) {
+	(void)user;
+	player_lyrics_search_online();
 }
 
 // "Add to playlist" for the track the player has loaded: the same picker the
@@ -1839,7 +1904,9 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"trackmenu_queue", open_queue_cb, NULL},
 		{"add_to_playlist", add_to_playlist_cb, NULL},
 		{"show_album", open_album_cb, NULL},
+		{"lyrics_search_online", lyrics_online_cb, NULL},
 		{"details", open_details_cb, NULL},
+		{"trackmenu_playback_mode", playback_mode_cb, NULL},
 		{"settings", open_settings_cb, NULL},
 	};
 	static const popover_item_t ITEMS_PODCAST[] = {
@@ -1847,6 +1914,7 @@ void trackmenu_open(lv_obj_t *anchor) {
 		{"add_to_playlist", add_to_playlist_cb, NULL},
 		{"trackmenu_show_podcast", open_album_cb, NULL},
 		{"details", open_details_cb, NULL},
+		{"trackmenu_playback_mode", playback_mode_cb, NULL},
 		{"settings", open_settings_cb, NULL},
 	};
 
@@ -1854,7 +1922,8 @@ void trackmenu_open(lv_obj_t *anchor) {
 	device_state_get(&state);
 	bool podcast = state.current_file[0] && podcastcache_is_episode(state.current_file);
 
-	popover_show(anchor, podcast ? ITEMS_PODCAST : ITEMS, 5);
+	menu_anchor = anchor;
+	popover_show(anchor, podcast ? ITEMS_PODCAST : ITEMS, podcast ? 6 : 7);
 }
 
 void trackmenu_init(gui_config_t *cfg) {

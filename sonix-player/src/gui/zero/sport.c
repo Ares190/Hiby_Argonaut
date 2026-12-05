@@ -177,6 +177,14 @@ void sport_init(gui_config_t *cfg) {
  lv_obj_add_event_cb(screen,shown,LV_EVENT_SCREEN_LOADED,NULL);
  lv_obj_add_event_cb(screen,hidden,LV_EVENT_SCREEN_UNLOADED,NULL);
 }
+bool sport_is_visible(void) { return screen && lv_screen_active() == screen; }
+
+void sport_close(void) {
+	if (sport_is_visible()) {
+		back_btn_cb(NULL);
+	}
+}
+
 void sport_open(void) {
  if(!screen || lv_screen_active()==screen) return;
  if(player_sheet_is_open()) player_sheet_close(false);
