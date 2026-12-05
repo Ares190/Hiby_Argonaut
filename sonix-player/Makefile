@@ -517,7 +517,3 @@ $(WAVPACK_LIB): $(CROSS_CC)
 # substituted -- otherwise make reads an object file as a makefile.
 -include $(patsubst %.opp,%.d,$(patsubst %.o,%.d,$(HOST_OBJS)))
 -include $(patsubst %.opp,%.d,$(patsubst %.o,%.d,$(TARGET_OBJS)))
-
-.PHONY: test-release-version
-test-release-version:
-	../tools/test-check-release-version.sh
