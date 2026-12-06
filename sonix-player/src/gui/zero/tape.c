@@ -39,7 +39,10 @@
  * is off, the words are up or another page is on show. */
 
 #define TAPE_REEL_MAX 130
-#define TAPE_POOL 8
+#define TAPE_POOL 12
+#define TAPE_SEEK_STEPS 1000
+#define TAPE_HOLD_STEP_SECS 5.0
+#define TAPE_WIND_DEG_PER_S 360
 #define TAPE_ANIM_MS 40	  // 25 fps; the config may lower this to 15 fps
 #define TAPE_DEG_PER_S 60 // one revolution every six seconds
 
@@ -52,7 +55,8 @@ static lv_obj_t *tape_dots;
 static lv_obj_t *lyric_rows[TAPE_POOL];
 static int lyric_indices[TAPE_POOL], *lyric_offsets, lyric_count, lyric_active = -1;
 static unsigned lyric_revision = UINT_MAX;
-static bool lyrics_mode, lyric_ready;
+static bool lyrics_mode, lyric_ready, lyric_auto_scroll;
+static int lyric_scroll_target = -1;
 static uint32_t lyric_user_until;
 static int lyric_font_height;
 static lv_timer_t *timer, *spin;
@@ -60,9 +64,24 @@ static int32_t tape_angle;
 static uint32_t spin_ms = TAPE_ANIM_MS;
 static int tape_pack_pct;
 static bool scrubbing;
+static char seek_file[sizeof(((device_state_t *)0)->current_file)];
 static lv_obj_t *more_anchor;
 
+static struct {
+	int direction;
+	double position;
+	char file[sizeof(seek_file)];
+} hold_seek;
+
+static lv_obj_t *lyrics_icon, *lyrics_caption;
+static bool swipe_track, swipe_drag;
+static lv_point_t swipe_from;
+
 static void refresh(void);
+static bool hold_seek_matches(const device_state_t *state);
+static lv_obj_t *text(lv_obj_t *parent, const char *s, int x, int y, int w, const lv_font_t *font, uint32_t color);
+static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, uint32_t bg);
+static lv_obj_t *glyph(lv_obj_t *b, const lv_image_dsc_t *src, int scale);
 
 /* The reels are drawn by hand, so a theme or accent change has to ask for them
  * again; everything else carries a style that the shell updates itself. */
@@ -133,7 +152,8 @@ static void tape_dots_draw(lv_event_t *e) {
     for (int i = 0; i < n; ++i) {
         for (int j = 0; j < heights[i]; ++j) {
             int x = x0 + i * pitch, y = y0 - j * step;
-            d.bg_opa = (lv_opa_t)(65 + j * 9);
+            d.bg_opa = (lv_opa_t)(55 + j * 9);
+            d.bg_color = theme_zero_color(j == 0 ? ZERO_RED : ZERO_GREY);
             lv_area_t dot = {x - 2, y - 2, x + 2, y + 2};
             lv_draw_rect(layer, &d, &dot);
         }
@@ -228,9 +248,8 @@ static void reel_draw(lv_event_t *e) {
     }
 }
 
-/* One frame of the tape: a fixed angular step, and only the reels invalidated.
- * Audio status decides whether there is anything to do, so a paused track
- * costs one cheap comparison every TAPE_ANIM_MS. */
+/* Update just the reels. Holding a transport button winds faster in either
+ * direction, including while playback is paused. */
 static void spin_tick(lv_timer_t *t) {
 	(void)t;
 	if (!screen || lv_screen_active() != screen || lyrics_mode || !power_screen_is_on()) {
@@ -238,14 +257,20 @@ static void spin_tick(lv_timer_t *t) {
 	}
 	device_state_t state;
 	device_state_get(&state);
-	if (state.status != AUDIO_STATUS_PLAYING) {
-		return;
-	}
-	// A radio has no position and no tape to move; the reels stay still.
 	if (state.live) {
 		return;
 	}
-	tape_angle = (tape_angle + TAPE_DEG_PER_S * 10 * (int32_t)spin_ms / 1000) % 3600;
+	int speed = 0;
+	if (hold_seek_matches(&state)) {
+		speed = hold_seek.direction * TAPE_WIND_DEG_PER_S;
+	} else if (state.status == AUDIO_STATUS_PLAYING) {
+		speed = TAPE_DEG_PER_S;
+	}
+	if (!speed) {
+		return;
+	}
+	int32_t step = speed * 10 * (int32_t)spin_ms / 1000;
+	tape_angle = (tape_angle + step + 3600) % 3600;
 	lv_obj_invalidate(reel_l);
 	lv_obj_invalidate(reel_r);
 }
@@ -259,25 +284,45 @@ static void clock_text(char *s, size_t cap, double value) {
 	}
 }
 
+static bool can_seek(const device_state_t *state) {
+	return !state->live && state->current_file[0] &&
+		   isfinite(state->progress_total_secs) && state->progress_total_secs > 0;
+}
+
+static double seek_position(const device_state_t *state) {
+	return state->progress_total_secs * lv_slider_get_value(seek) / TAPE_SEEK_STEPS;
+}
+
 static void seek_cb(lv_event_t *e) {
 	lv_event_code_t code = lv_event_get_code(e);
-	if (code == LV_EVENT_PRESSED) {
-		scrubbing = true;
-	}
-	if (code == LV_EVENT_PRESS_LOST) {
-		scrubbing = false;
-		refresh();
+	if (code != LV_EVENT_PRESSED && code != LV_EVENT_VALUE_CHANGED &&
+		code != LV_EVENT_PRESS_LOST && code != LV_EVENT_RELEASED) {
 		return;
 	}
-	if (code == LV_EVENT_RELEASED) {
-		device_state_t state;
-		device_state_get(&state);
-		if (scrubbing && !state.live && isfinite(state.progress_total_secs) && state.progress_total_secs > 0) {
-			device_state_seek(state.progress_total_secs * lv_slider_get_value(seek) / 1000.0);
+	device_state_t state;
+	device_state_get(&state);
+	if (code == LV_EVENT_PRESSED) {
+		scrubbing = can_seek(&state);
+		if (scrubbing) {
+			memcpy(seek_file, state.current_file, sizeof(seek_file));
 		}
-		scrubbing = false;
-		refresh();
+		return;
 	}
+	bool same_track = scrubbing && can_seek(&state) && !strcmp(seek_file, state.current_file);
+	if (code == LV_EVENT_VALUE_CHANGED) {
+		if (same_track) {
+			char time[32];
+			clock_text(time, sizeof(time), seek_position(&state));
+			caption(elapsed, time);
+		}
+		return;
+	}
+
+	scrubbing = false;
+	if (code == LV_EVENT_RELEASED && same_track && !switcher_back_drag_active()) {
+		device_state_seek(seek_position(&state));
+	}
+	refresh();
 }
 
 static void transport(lv_event_t *e) {
@@ -295,6 +340,55 @@ static void transport(lv_event_t *e) {
 	refresh();
 }
 
+static bool hold_seek_matches(const device_state_t *state) {
+	return hold_seek.direction && can_seek(state) && !strcmp(hold_seek.file, state->current_file);
+}
+
+static void transport_hold(lv_event_t *e) {
+	lv_event_code_t code = lv_event_get_code(e);
+	if (code != LV_EVENT_LONG_PRESSED && code != LV_EVENT_LONG_PRESSED_REPEAT &&
+		code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+		return;
+	}
+
+	device_state_t state;
+	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+		if (!hold_seek.direction) {
+			return;
+		}
+		device_state_get(&state);
+		bool commit = code == LV_EVENT_RELEASED && hold_seek_matches(&state) &&
+					  !switcher_back_drag_active();
+		hold_seek.direction = 0;
+		if (commit) {
+			device_state_seek(hold_seek.position);
+		}
+		refresh();
+		return;
+	}
+
+	lv_indev_t *indev = lv_event_get_indev(e);
+	if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER ||
+		scrubbing || switcher_back_drag_active()) {
+		return;
+	}
+	device_state_get(&state);
+	if (!can_seek(&state)) {
+		return;
+	}
+	if (code == LV_EVENT_LONG_PRESSED) {
+		hold_seek.direction = (int)(intptr_t)lv_event_get_user_data(e);
+		hold_seek.position = isfinite(state.progress_current_secs) ? state.progress_current_secs : 0;
+		memcpy(hold_seek.file, state.current_file, sizeof(hold_seek.file));
+	}
+	if (hold_seek_matches(&state)) {
+		// Keep the preview just before the end so releasing cannot skip a track.
+		double end = fmax(0, state.progress_total_secs - 1);
+		hold_seek.position = LV_CLAMP(0, hold_seek.position + hold_seek.direction * TAPE_HOLD_STEP_SECS, end);
+		refresh();
+	}
+}
+
 static void mode_cb(lv_event_t *e) {
 	player_aux_mode_event(e);
 	refresh();
@@ -305,7 +399,7 @@ static void mode_cb(lv_event_t *e) {
 /* ------------------------------------------------------------------------- */
 
 static void lyrics_bind(void) {
-	if (!lyrics_mode || !lyric_offsets) {
+	if (lv_obj_is_hidden(lyrics_view) || !lyric_offsets) {
 		return;
 	}
 	bool loaded;
@@ -350,10 +444,23 @@ static void lyrics_bind(void) {
 }
 
 static void lyrics_scroll(lv_event_t *e) {
-	if (lv_event_get_code(e) == LV_EVENT_SCROLL_BEGIN) {
+	lv_event_code_t code = lv_event_get_code(e);
+	if (!lyric_auto_scroll && code == LV_EVENT_SCROLL_BEGIN) {
+		lv_indev_t *indev = lv_indev_active();
+		if (indev && lv_indev_get_scroll_obj(indev) == lyrics_view) {
+			lyric_user_until = lv_tick_get() + 6000;
+			lyric_scroll_target = -1;
+		}
+	} else if (code == LV_EVENT_SCROLL_END && lyric_user_until) {
 		lyric_user_until = lv_tick_get() + 6000;
 	}
 	lyrics_bind();
+}
+
+static void lyrics_scroll_to(int y, lv_anim_enable_t anim) {
+	lyric_auto_scroll = true;
+	lv_obj_scroll_to_y(lyrics_view, y, anim);
+	lyric_auto_scroll = false;
 }
 
 static void lyrics_refresh(const device_state_t *state) {
@@ -370,6 +477,7 @@ static void lyrics_refresh(const device_state_t *state) {
 		lyric_count = n;
 		lyric_active = -1;
 		lyric_user_until = 0;
+		lyric_scroll_target = -1;
 		lyric_font_height = font_height;
 		for (int i = 0; i < TAPE_POOL; i++) {
 			lyric_indices[i] = -1;
@@ -379,7 +487,7 @@ static void lyrics_refresh(const device_state_t *state) {
 			lyric_offsets = calloc((size_t)n + 1, sizeof(*lyric_offsets));
 			if (lyric_offsets) {
 				lv_obj_update_layout(lyrics_view);
-				int width = lv_obj_get_width(lyrics_view);
+				int width = lv_obj_get_width(lyrics_body);
 				for (int i = 0; i < n; i++) {
 					lv_point_t size;
 					lv_text_get_size(&size, words->lines[i].text, &font_ui_24, 0, 6, width, LV_TEXT_FLAG_NONE);
@@ -390,7 +498,7 @@ static void lyrics_refresh(const device_state_t *state) {
 			}
 		}
 		lv_obj_set_height(lyrics_body, lyric_offsets ? lyric_offsets[n] : 1);
-		lv_obj_scroll_to_y(lyrics_view, 0, LV_ANIM_OFF);
+		lyrics_scroll_to(0, LV_ANIM_OFF);
 	}
 	bool show_note = !lyric_offsets;
 	lv_obj_set_hidden(lyrics_note, !show_note);
@@ -399,23 +507,21 @@ static void lyrics_refresh(const device_state_t *state) {
 		return;
 	}
 	int active = words->synced ? lyrics_line_at(words, (int32_t)fmin(fmax(state->progress_current_secs * 1000, 0), INT32_MAX)) : -1;
-	if (active != lyric_active) {
-		lyric_active = active;
-	}
-	if (words->synced && active >= 0 && (!lyric_user_until || (int32_t)(lv_tick_get() - lyric_user_until) >= 0)) {
-		int target = lyric_offsets[active] - lv_obj_get_height(lyrics_view) / 3;
-		if (target < 0) {
-			target = 0;
-		}
-		if (lv_obj_get_scroll_y(lyrics_view) != target) {
-			lv_obj_scroll_to_y(lyrics_view, target, LV_ANIM_OFF);
+	lyric_active = active;
+	bool browsing = lyric_user_until && (int32_t)(lv_tick_get() - lyric_user_until) < 0;
+	if (active >= 0 && !browsing && !swipe_track && !lv_obj_is_scrolling(lyrics_view)) {
+		lyric_user_until = 0;
+		int height = lv_obj_get_content_height(lyrics_view);
+		int limit = LV_MAX(0, lyric_offsets[n] - height);
+		int target = LV_CLAMP(0, lyric_offsets[active] - height / 3, limit);
+		if (target != lyric_scroll_target) {
+			lyric_scroll_target = target;
+			lyrics_scroll_to(target, LV_ANIM_ON);
 		}
 	}
 	lyrics_bind();
 }
 
-static bool swipe_track;
-static lv_point_t swipe_from;
 // Whether the file playing has words to show, and whether the reader has
 // answered at all. The read is asynchronous, so the two questions differ.
 static bool lyrics_state(bool *loaded_out) {
@@ -432,91 +538,145 @@ static bool lyrics_offer_pending;
 
 // The words page, from the menu or a swipe. With `offer`, a local track that
 // has no words never opens the page: it asks the player's "Download the
-// lyrics?" question instead, exactly as a swipe does in Standard and Waveform.
-// The online search path brings the page up itself and passes false.
-static void lyrics_enter(bool offer) {
-	if (offer) {
-		device_state_t state;
-		device_state_get(&state);
-		if (!state.live && state.current_file[0]) {
-			bool loaded = false;
-			bool words = lyrics_state(&loaded);
-			if (loaded && !words) {
-				// Known to have none: ask, and do not open an empty page.
-				player_lyrics_offer_download();
-				return;
-			}
-			// Still being read: show the page with its loading note and ask
-			// once the reader answers with nothing.
-			lyrics_offer_pending = !loaded;
+// lyrics?" question instead. The online search path passes false.
+static void lyrics_open_anim(void);
+static void lyrics_close_anim(void);
+
+static bool lyrics_offer_if_missing(void) {
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.live && state.current_file[0]) {
+		bool loaded = false;
+		bool words = lyrics_state(&loaded);
+		if (loaded && !words) {
+			player_lyrics_offer_download();
+			return true;
 		}
+		lyrics_offer_pending = !loaded;
 	}
-	lyrics_mode = true;
+	return false;
+}
+
+static void lyrics_enter(bool offer) {
+	if (!lyrics_mode && (!offer || !lyrics_offer_if_missing())) {
+		lyrics_open_anim();
+	}
+}
+
+static void lyrics_anim_x(void *obj, int32_t x) {
+	lv_obj_set_x(obj, x);
+}
+
+static void slide_done(lv_anim_t *a) {
+	(void)a;
+	lv_obj_set_hidden(lyrics_view, !lyrics_mode);
 	refresh();
 }
 
-static void cover_swipe_cb(lv_event_t *e) {
-	lv_event_code_t code = lv_event_get_code(e);
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev) {
+static void slide_to(int32_t x, uint32_t ms) {
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, lyrics_view);
+	lv_anim_set_exec_cb(&a, lyrics_anim_x);
+	lv_anim_set_values(&a, lv_obj_get_x(lyrics_view), x);
+	lv_anim_set_duration(&a, ms);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, slide_done);
+	lv_anim_start(&a);
+	refresh();
+}
+
+static int lyrics_page_width(void) {
+	return lv_obj_get_width(lyrics_view);
+}
+
+static void show_lyrics_page(void) {
+	if (lv_obj_is_hidden(lyrics_view)) {
+		lv_obj_set_x(lyrics_view, lyrics_page_width());
+		lv_obj_set_hidden(lyrics_view, false);
+		device_state_t state;
+		device_state_get(&state);
+		lyrics_refresh(&state);
+	}
+}
+
+static void lyrics_open_anim(void) {
+	show_lyrics_page();
+	lyrics_mode = true;
+	slide_to(0, 180);
+}
+
+static void lyrics_close_anim(void) {
+	if (lyrics_mode) {
+		lyrics_mode = false;
+		lyrics_offer_pending = false;
+		slide_to(lyrics_page_width(), 160);
+	}
+}
+
+static void lyrics_swipe_cb(lv_event_t *e) {
+	lv_indev_t *indev = lv_event_get_indev(e);
+	if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
 		return;
 	}
+	bool from_lyrics = lv_event_get_user_data(e) != NULL;
+	lv_event_code_t code = lv_event_get_code(e);
+	int width = lyrics_page_width();
+
 	if (code == LV_EVENT_PRESSED) {
-		if (lyrics_mode) {
+		if (from_lyrics != lyrics_mode || lv_anim_get(lyrics_view, lyrics_anim_x)) {
 			return;
 		}
 		lv_indev_get_point(indev, &swipe_from);
 		swipe_track = true;
+		swipe_drag = false;
+		if (!from_lyrics) {
+			show_lyrics_page();
+			lv_obj_set_x(lyrics_view, width - 14);
+		}
 		return;
 	}
 	if (!swipe_track) {
 		return;
 	}
-	if (code == LV_EVENT_PRESSING) {
-		lv_point_t p;
-		lv_indev_get_point(indev, &p);
-		int dx = p.x - swipe_from.x, dy = p.y - swipe_from.y;
-		// Leftwards only, and clearly horizontal: a vertical drag is the page
-		// being scrolled, not a request for the words.
-		if (dx < -44 && LV_ABS(dx) > 2 * LV_ABS(dy)) {
-			swipe_track = false;
-			lyrics_enter(true);
-		}
-		return;
-	}
-	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-		swipe_track = false;
-	}
-}
 
-static void lyrics_back_release_cb(lv_event_t *e) {
-	lv_event_code_t code = lv_event_get_code(e);
-	lv_indev_t *indev = lv_indev_active();
-	if (!indev) {
-		return;
-	}
-	if (code == LV_EVENT_PRESSED) {
-		lv_indev_get_point(indev, &swipe_from);
-		swipe_track = true;
-		return;
-	}
-	if (!swipe_track) {
-		return;
-	}
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	int dx = p.x - swipe_from.x, dy = p.y - swipe_from.y;
+	int toward_page = from_lyrics ? dx : -dx;
+	bool horizontal = toward_page >= 6 && toward_page > 2 * LV_ABS(dy);
+
 	if (code == LV_EVENT_PRESSING) {
-		lv_point_t p;
-		lv_indev_get_point(indev, &p);
-		int dx = p.x - swipe_from.x, dy = p.y - swipe_from.y;
-		if (dx > 44 && LV_ABS(dx) > 2 * LV_ABS(dy)) {
+		if (lv_indev_get_scroll_obj(indev)) {
 			swipe_track = false;
-			// Exactly what the chevron does: the page's guard turns this into
-			// "back to the cassette" while the words are open.
-			back_btn_cb(NULL);
+			return;
+		}
+		if (!swipe_drag && horizontal) {
+			swipe_drag = true;
+			if (from_lyrics) {
+				lv_obj_set_scroll_dir(lyrics_view, LV_DIR_NONE);
+			}
+		}
+		if (swipe_drag) {
+			lv_obj_set_x(lyrics_view, LV_CLAMP(0, from_lyrics ? dx : width + dx - 14, width));
 		}
 		return;
 	}
-	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-		swipe_track = false;
+
+	swipe_track = false;
+	lv_obj_set_scroll_dir(lyrics_view, LV_DIR_VER);
+	bool commit = code == LV_EVENT_RELEASED &&
+				  (swipe_drag ? toward_page > width / 4 : horizontal && toward_page >= 28);
+	swipe_drag = false;
+	if (commit) {
+		if (from_lyrics) {
+			lyrics_close_anim();
+		} else {
+			lyrics_open_anim();
+			lyrics_offer_if_missing();
+		}
+	} else if (!from_lyrics || lv_obj_get_x(lyrics_view) != 0) {
+		slide_to(from_lyrics ? 0 : width, 120);
 	}
 }
 
@@ -524,7 +684,7 @@ static void lyrics_back_release_cb(lv_event_t *e) {
 // page. Only timed lines do anything.
 static void lyrics_seek_cb(lv_event_t *e) {
 	(void)e;
-	if (switcher_back_drag_active()) {
+	if (!lyrics_mode || lv_anim_get(lyrics_view, lyrics_anim_x) || switcher_back_drag_active()) {
 		return;
 	}
 	bool loaded;
@@ -541,6 +701,9 @@ static void lyrics_seek_cb(lv_event_t *e) {
 	lv_indev_get_point(indev, &p);
 	lv_area_t a;
 	lv_obj_get_coords(lyrics_body, &a);
+	if (LV_ABS(p.x - swipe_from.x) >= 6 || LV_ABS(p.y - swipe_from.y) >= 6) {
+		return;
+	}
 	int y = p.y - a.y1;
 	int lo = 0, hi = lyric_count - 1, line = -1;
 	while (lo <= hi) {
@@ -557,7 +720,10 @@ static void lyrics_seek_cb(lv_event_t *e) {
 	if (line < 0 || words->lines[line].ms < 0) {
 		return;
 	}
+	lyric_user_until = 0;
+	lyric_scroll_target = -1;
 	device_state_seek(words->lines[line].ms / 1000.0);
+	refresh();
 }
 
 static bool back_peek(void) { return lyrics_mode; }
@@ -566,9 +732,8 @@ static bool back_guard(void) {
 	if (!lyrics_mode) {
 		return false;
 	}
-	lyrics_mode = false;
 	lyrics_offer_pending = false;
-	refresh();
+	lyrics_close_anim();
 	return true;
 }
 
@@ -579,12 +744,15 @@ static bool back_guard(void) {
 static void lyrics_toggle_cb(void *user) {
 	(void)user;
 	if (lyrics_mode) {
-		lyrics_mode = false;
-		lyrics_offer_pending = false;
-		refresh();
-		return;
+		lyrics_close_anim();
+	} else {
+		lyrics_enter(true);
 	}
-	lyrics_enter(true);
+}
+
+static void lyrics_button_cb(lv_event_t *e) {
+	(void)e;
+	lyrics_toggle_cb(NULL);
 }
 
 static void lyrics_online_cb(void *user) {
@@ -638,7 +806,7 @@ static void menu_cb(lv_event_t *e) {
 	// The list of other playback functions is the one the other views offer,
 	// with the mode switch added at the end. The words entry flips its label
 	// with the overlay it controls.
-	popover_item_t items[7];
+	popover_item_t items[8];
 	int n = 0;
 	items[n].label = lyrics_mode ? "trackmenu_hide_lyrics" : "trackmenu_lyrics";
 	items[n].action = lyrics_toggle_cb;
@@ -721,10 +889,10 @@ static void tape_layout(const gui_config_t *cfg) {
 		y = first;
 	}
 	/* Reserve the upper-right corner for the existing back button. */
-    int dots_top = top + 28;
-    lv_obj_set_pos(tape_dots, ZERO_MARGIN + 24, dots_top);
-    lv_obj_set_size(tape_dots, w - 96, y - dots_top - 8);
-    lv_obj_set_pos(cassette, ZERO_MARGIN, y);
+	int dots_top = top + 28;
+	lv_obj_set_pos(tape_dots, ZERO_MARGIN + 72, dots_top);
+	lv_obj_set_size(tape_dots, w - 144, y - dots_top - 12);
+	lv_obj_set_pos(cassette, ZERO_MARGIN, y);
 	lv_obj_set_size(cassette, w, h);
 
 	int wx, wy, ww, wh;
@@ -781,16 +949,20 @@ static void refresh(void) {
 
 	// Tape position and the progress bar: a radio has neither.
 	int old_pack = tape_pack_pct;
-	int total_secs = state.live ? 0 : (int)(state.progress_total_secs + 0.5);
-	tape_pack_pct = total_secs > 0 ? (int)(state.progress_current_secs * 100 / state.progress_total_secs) : 0;
-	if (tape_pack_pct < 0) {
-		tape_pack_pct = 0;
+	bool seekable = can_seek(&state);
+	double position = state.progress_current_secs;
+	if (scrubbing && seekable && !strcmp(seek_file, state.current_file)) {
+		position = seek_position(&state);
+	} else if (hold_seek_matches(&state)) {
+		position = hold_seek.position;
 	}
-	if (tape_pack_pct > 100) {
-		tape_pack_pct = 100;
+	double ratio = seekable && isfinite(position) ? LV_CLAMP(0, position / state.progress_total_secs, 1) : 0;
+	tape_pack_pct = (int)(ratio * 100);
+	if (old_pack != tape_pack_pct) {
+		lv_obj_invalidate(reel_l);
+		lv_obj_invalidate(reel_r);
 	}
-	if (old_pack != tape_pack_pct) { lv_obj_invalidate(reel_l); lv_obj_invalidate(reel_r); }
-	lv_obj_set_hidden(seek, state.live || total_secs <= 0);
+	lv_obj_set_hidden(seek, !seekable);
 	lv_obj_set_hidden(elapsed, state.live);
 	if (state.live) {
 		caption(total, tr("zero_on_air"));
@@ -798,26 +970,31 @@ static void refresh(void) {
 		lv_obj_set_hidden(live_label, false);
 	} else {
 		char text[32];
-		clock_text(text, sizeof(text), state.progress_current_secs);
+		clock_text(text, sizeof(text), position);
 		caption(elapsed, text);
 		clock_text(text, sizeof(text), state.progress_total_secs);
 		caption(total, text);
 		lv_obj_set_hidden(live_dot, true);
 		lv_obj_set_hidden(live_label, true);
-		if (!scrubbing && total_secs > 0) {
-			double ratio = state.progress_current_secs / state.progress_total_secs;
-			int v = isfinite(ratio) ? (int)(fmax(0, fmin(1, ratio)) * 1000) : 0;
+		if (!scrubbing && seekable) {
+			int v = (int)lround(ratio * TAPE_SEEK_STEPS);
 			if (lv_slider_get_value(seek) != v) {
 				lv_slider_set_value(seek, v, LV_ANIM_OFF);
 			}
 		}
 	}
 
-	lv_obj_set_hidden(cassette, lyrics_mode);
-	lv_obj_set_hidden(tape_dots, lyrics_mode);
-	lv_obj_set_hidden(title, lyrics_mode);
-	lv_obj_set_hidden(artist, lyrics_mode);
-	lv_obj_set_hidden(lyrics_view, !lyrics_mode);
+	bool show_lyrics = lyrics_mode && !lv_anim_get(lyrics_view, lyrics_anim_x);
+	lv_obj_set_hidden(cassette, show_lyrics);
+	lv_obj_set_hidden(tape_dots, show_lyrics);
+	lv_obj_set_hidden(title, show_lyrics);
+	lv_obj_set_hidden(artist, show_lyrics);
+	uint32_t lyrics_color = lyrics_mode ? ZERO_RED : ZERO_GREY;
+	if (!lv_color_eq(lv_obj_get_style_image_recolor(lyrics_icon, 0), theme_zero_color(lyrics_color))) {
+		theme_zero_style(lyrics_icon, LV_STYLE_IMAGE_RECOLOR, lyrics_color, 0);
+		theme_zero_style(lyrics_caption, LV_STYLE_TEXT_COLOR, lyrics_color, 0);
+	}
+	caption(lyrics_caption, tr("trackmenu_lyrics"));
 	if (lyrics_mode) {
 		lyrics_refresh(&state);
 		if (lyrics_offer_pending) {
@@ -850,6 +1027,13 @@ static void hidden(lv_event_t *e) {
 	(void)e;
 	back_btn_hide_on_screen(screen, false);
 	scrubbing = false;
+	hold_seek.direction = 0;
+	swipe_track = false;
+	swipe_drag = false;
+	lv_anim_delete(lyrics_view, lyrics_anim_x);
+	lv_obj_set_scroll_dir(lyrics_view, LV_DIR_VER);
+	lv_obj_set_x(lyrics_view, lyrics_mode ? 0 : lyrics_page_width());
+	lv_obj_set_hidden(lyrics_view, !lyrics_mode);
 	lv_timer_pause(timer);
 	lv_timer_pause(spin);
 }
@@ -863,6 +1047,7 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_all(screen, 0, 0);
 	lv_obj_set_style_border_width(screen, 0, 0);
 	lv_obj_set_scrollable(screen, false);
+	lv_obj_set_press_lock(screen, true);
 
 	int top = cfg->top_bar_height + cfg->padding, w = cfg->screen_width - 48;
 
@@ -884,9 +1069,10 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(cassette, LV_OPA_TRANSP, 0);
 	lv_obj_set_scrollable(cassette, false);
 	lv_obj_set_clickable(cassette, true);
+	lv_obj_set_press_lock(cassette, true);
 	// Let the press reach the screen as well, so the swipe-back gesture keeps
 	// working over the shell, not only around it.
-	lv_obj_add_flag(cassette, LV_OBJ_FLAG_EVENT_BUBBLE);
+	lv_obj_set_event_bubble(cassette, true);
 	lv_obj_add_event_cb(cassette, cassette_draw, LV_EVENT_DRAW_MAIN, NULL);
 
 
@@ -894,12 +1080,14 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_remove_style_all(reel_l);
 	lv_obj_set_style_bg_opa(reel_l, LV_OPA_TRANSP, 0);
 	lv_obj_set_scrollable(reel_l, false);
+	lv_obj_set_clickable(reel_l, false);
 	lv_obj_add_event_cb(reel_l, reel_draw, LV_EVENT_DRAW_MAIN, NULL);
 
 	reel_r = lv_obj_create(cassette);
 	lv_obj_remove_style_all(reel_r);
 	lv_obj_set_style_bg_opa(reel_r, LV_OPA_TRANSP, 0);
 	lv_obj_set_scrollable(reel_r, false);
+	lv_obj_set_clickable(reel_r, false);
 	lv_obj_add_event_cb(reel_r, reel_draw, LV_EVENT_DRAW_MAIN, NULL);
 
 	badge = lv_obj_create(cassette);
@@ -909,6 +1097,7 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_set_style_radius(badge, 5, 0);
 	lv_obj_set_size(badge, 22, 22);
 	lv_obj_set_scrollable(badge, false);
+	lv_obj_set_clickable(badge, false);
 	lv_obj_t *badge_text = lv_label_create(badge);
 	lv_label_set_text(badge_text, "A");
 	lv_obj_set_style_text_font(badge_text, &font_ui_16, 0);
@@ -918,22 +1107,37 @@ void tape_init(gui_config_t *cfg) {
 	tape_label = text(cassette, "C-60", 0, 0, 90, &font_ui_18, ZERO_GREY);
 	lv_obj_set_style_text_align(tape_label, LV_TEXT_ALIGN_RIGHT, 0);
 
-	title = text(screen, tr("player_no_track_loaded"), 24, cfg->screen_height - 344, w, &font_ui_36_bold, ZERO_WHITE);
-	lv_obj_set_height(title, 76);
+	lv_obj_t *metadata = lv_obj_create(screen);
+	lv_obj_remove_style_all(metadata);
+	lv_obj_set_pos(metadata, ZERO_MARGIN, cfg->screen_height - 344);
+	lv_obj_set_size(metadata, w, 120);
+	lv_obj_set_flex_flow(metadata, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(metadata, 3, 0);
+	lv_obj_set_clickable(metadata, false);
+	lv_obj_set_scrollable(metadata, false);
+	title = text(metadata, tr("player_no_track_loaded"), 0, 0, w, &font_ui_36_bold, ZERO_WHITE);
+	lv_obj_set_style_max_height(title, 81, 0);
 	lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-	artist = text(screen, "", 24, cfg->screen_height - 300, w, &font_ui_22, ZERO_GREY);
+	artist = text(metadata, "", 0, 0, w, &font_ui_22, ZERO_GREY);
 	lv_obj_set_height(artist, 32);
 	lv_label_set_long_mode(artist, LV_LABEL_LONG_DOT);
 
 	seek = lv_slider_create(screen);
 	lv_obj_set_pos(seek, 24, cfg->screen_height - 200);
-	lv_obj_set_size(seek, w, 4);
-	lv_slider_set_range(seek, 0, 1000);
+	lv_obj_set_size(seek, w, 6);
+	lv_slider_set_range(seek, 0, TAPE_SEEK_STEPS);
+	lv_obj_set_press_lock(seek, true);
+	lv_obj_set_adv_hittest(seek, false);
+	lv_obj_set_gesture_bubble(seek, false);
+	lv_obj_set_style_pad_all(seek, 0, LV_PART_MAIN);
+	lv_obj_set_style_radius(seek, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_radius(seek, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(seek, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	theme_zero_style(seek, LV_STYLE_BG_COLOR, ZERO_TRACK, LV_PART_MAIN);
 	theme_zero_style(seek, LV_STYLE_BG_COLOR, ZERO_RED, LV_PART_INDICATOR);
 	theme_zero_style(seek, LV_STYLE_BG_COLOR, ZERO_WHITE, LV_PART_KNOB);
 	lv_obj_set_style_pad_all(seek, 5, LV_PART_KNOB);
-	lv_obj_set_ext_click_area(seek, 12);
+	lv_obj_set_ext_click_area(seek, 20);
 	lv_obj_add_event_cb(seek, seek_cb, LV_EVENT_ALL, NULL);
 
 	elapsed = text(screen, "0:00", 24, cfg->screen_height - 182, 120, &font_ui_18, ZERO_GREY);
@@ -961,10 +1165,15 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(play, transport, LV_EVENT_CLICKED, NULL);
 	prev = button(screen, 104, cy - 28, 56, 56, ZERO_BLACK);
 	glyph(prev, &icon_skip_back, 201);
-	lv_obj_add_event_cb(prev, transport, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 	next = button(screen, cfg->screen_width - 160, cy - 28, 56, 56, ZERO_BLACK);
 	glyph(next, &icon_skip_forward, 201);
-	lv_obj_add_event_cb(next, transport, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+	lv_obj_t *skip_buttons[] = {prev, next};
+	for (size_t i = 0; i < sizeof(skip_buttons) / sizeof(skip_buttons[0]); i++) {
+		lv_obj_t *skip = skip_buttons[i];
+		void *direction = (void *)(intptr_t)(i == 0 ? -1 : 1);
+		lv_obj_add_event_cb(skip, transport, LV_EVENT_SHORT_CLICKED, direction);
+		lv_obj_add_event_cb(skip, transport_hold, LV_EVENT_ALL, direction);
+	}
 	mode = button(screen, 24, cy - 24, 48, 48, ZERO_BLACK);
 	mode_icon = glyph(mode, &icon_repeat_off, 183);
 	lv_obj_add_event_cb(mode, mode_cb, LV_EVENT_CLICKED, NULL);
@@ -975,11 +1184,20 @@ void tape_init(gui_config_t *cfg) {
 	// The words take the cassette's place; the transport below stays. The
 	// column starts under the chevron, and the chevron is raised above it
 	// below, so Back stays reachable over the words.
-	int lyrics_h = cfg->screen_height - 224 - (top + 80);
+	int lyrics_h = cfg->screen_height - 232 - (top + 56);
 	lyrics_view = lv_obj_create(screen);
 	lv_obj_remove_style_all(lyrics_view);
-	lv_obj_set_pos(lyrics_view, 24, top + 80);
-	lv_obj_set_size(lyrics_view, w, lyrics_h);
+	// Opaque, so the page covers the cassette as it slides over it rather than
+	// letting the words show through the shell.
+	theme_zero_style(lyrics_view, LV_STYLE_BG_COLOR, ZERO_BLACK, 0);
+	lv_obj_set_style_bg_opa(lyrics_view, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(lyrics_view, 0, 0);
+	lv_obj_set_style_border_width(lyrics_view, 0, 0);
+
+	lv_obj_set_pos(lyrics_view, 0, top + 56);
+	lv_obj_set_size(lyrics_view, cfg->screen_width, lyrics_h);
+	lv_obj_set_style_pad_hor(lyrics_view, ZERO_MARGIN, 0);
+	lv_obj_set_press_lock(lyrics_view, true);
 	lv_obj_set_scroll_dir(lyrics_view, LV_DIR_VER);
 	lv_obj_add_style(lyrics_view, &theme_style_scrollbar, LV_PART_SCROLLBAR);
 	lv_obj_set_scrollbar_mode(lyrics_view, LV_SCROLLBAR_MODE_AUTO);
@@ -989,6 +1207,7 @@ void tape_init(gui_config_t *cfg) {
 	lv_obj_set_size(lyrics_body, w, 1);
 	lv_obj_set_scrollable(lyrics_body, false);
 	lv_obj_set_clickable(lyrics_body, true);
+	lv_obj_set_press_lock(lyrics_body, true);
 	lv_obj_add_event_cb(lyrics_body, lyrics_seek_cb, LV_EVENT_CLICKED, NULL);
 	for (int i = 0; i < TAPE_POOL; i++) {
 		lyric_indices[i] = -1;
@@ -1002,21 +1221,30 @@ void tape_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(lyrics_note, LV_LABEL_LONG_WRAP);
 	lv_obj_add_event_cb(lyrics_view, lyrics_scroll, LV_EVENT_SCROLL, NULL);
 	lv_obj_add_event_cb(lyrics_view, lyrics_scroll, LV_EVENT_SCROLL_BEGIN, NULL);
-	for (int i = 0; i < 2; i++) {
-		lv_obj_t *target = i == 0 ? lyrics_view : lyrics_body;
-		lv_obj_add_event_cb(target, lyrics_back_release_cb, LV_EVENT_PRESSED, NULL);
-		lv_obj_add_event_cb(target, lyrics_back_release_cb, LV_EVENT_PRESSING, NULL);
-		lv_obj_add_event_cb(target, lyrics_back_release_cb, LV_EVENT_RELEASED, NULL);
-		lv_obj_add_event_cb(target, lyrics_back_release_cb, LV_EVENT_PRESS_LOST, NULL);
+	lv_obj_add_event_cb(lyrics_view, lyrics_scroll, LV_EVENT_SCROLL_END, NULL);
+
+	lv_obj_t *lyrics_button = button(screen, ZERO_MARGIN, top, 156, 56, ZERO_BLACK);
+	lyrics_icon = glyph(lyrics_button, &icon_files_text, 192);
+	lv_obj_align(lyrics_icon, LV_ALIGN_LEFT_MID, 14, 0);
+	theme_zero_style(lyrics_icon, LV_STYLE_IMAGE_RECOLOR, ZERO_GREY, 0);
+	lyrics_caption = text(lyrics_button, tr("trackmenu_lyrics"), 0, 0, 107, &font_ui_18, ZERO_GREY);
+	lv_label_set_long_mode(lyrics_caption, LV_LABEL_LONG_DOT);
+	lv_obj_align(lyrics_caption, LV_ALIGN_LEFT_MID, 47, 0);
+	lv_obj_add_event_cb(lyrics_button, lyrics_button_cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *swipe_targets[] = {screen, lyrics_view, lyrics_body};
+	for (size_t i = 0; i < sizeof(swipe_targets) / sizeof(swipe_targets[0]); i++) {
+		lv_obj_t *target = swipe_targets[i];
+		void *from_lyrics = target == screen ? NULL : lyrics_view;
+		lv_obj_add_event_cb(target, lyrics_swipe_cb, LV_EVENT_PRESSED, from_lyrics);
+		lv_obj_add_event_cb(target, lyrics_swipe_cb, LV_EVENT_PRESSING, from_lyrics);
+		lv_obj_add_event_cb(target, lyrics_swipe_cb, LV_EVENT_RELEASED, from_lyrics);
+		lv_obj_add_event_cb(target, lyrics_swipe_cb, LV_EVENT_PRESS_LOST, from_lyrics);
 	}
 
 	lv_obj_move_foreground(back);
 	tape_layout(cfg);
 
-	lv_obj_add_event_cb(screen, cover_swipe_cb, LV_EVENT_PRESSED, NULL);
-	lv_obj_add_event_cb(screen, cover_swipe_cb, LV_EVENT_PRESSING, NULL);
-	lv_obj_add_event_cb(screen, cover_swipe_cb, LV_EVENT_RELEASED, NULL);
-	lv_obj_add_event_cb(screen, cover_swipe_cb, LV_EVENT_PRESS_LOST, NULL);
 	switcher_attach_back_gesture(screen);
 	switcher_set_back_guard(screen, back_guard);
 	switcher_set_back_guard_peek(screen, back_peek);
@@ -1053,7 +1281,6 @@ void tape_close(void) {
 	}
 	lyrics_mode = false;
 	lyrics_offer_pending = false;
-	refresh();
 	back_btn_cb(NULL);
 }
 
