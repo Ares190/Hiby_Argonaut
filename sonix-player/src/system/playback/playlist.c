@@ -345,11 +345,13 @@ static bool push_path(const char *path) {
 }
 
 // ---------------------------------------------------------------------------
-// the order layer
+// A simple xorshift* PRNG for shuffling. 
 // ---------------------------------------------------------------------------
 
+// The state is seeded once from /dev/urandom or the monotonic clock, and then used for all shuffles. 
 static uint64_t shuffle_state;
 
+// Generates a random 64-bit number using xorshift* algorithm.
 static uint64_t shuffle_random64(void) {
 	uint64_t x = shuffle_state;
 	x ^= x >> 12;
@@ -361,11 +363,17 @@ static uint64_t shuffle_random64(void) {
 	return x * UINT64_C(2685821657736338717);
 }
 
+// The shuffle_below function generates a random number in the range [0, limit) using rejection sampling to avoid bias.	
+// Replaces rand() in order_shuffle_from/order_shuffle_upcoming/order_shuffle_round
 static size_t shuffle_below(size_t limit) {
 	if (limit <= 1) {
 		return 0;
 	}
 
+	// Calculate the threshold to avoid bias in the random number generation. 
+	// The threshold is the largest multiple of limit that fits in a uint64_t,
+	// ensuring that any value below this threshold can be safely used to 
+	// generate a uniform random number in the range [0, limit).
 	uint64_t threshold = (uint64_t)(-(uint64_t)limit) % (uint64_t)limit;
 	uint64_t value;
 	do {
@@ -374,6 +382,8 @@ static size_t shuffle_below(size_t limit) {
 	return (size_t)(value % (uint64_t)limit);
 }
 
+// Seeds the shuffle_state once from /dev/urandom or the monotonic clock. If both fail, it falls back to a fixed seed.
+// Seeding only once ensures that the shuffle state is consistent across multiple shuffles in the same program execution.
 static void seed_once(void) {
 	static bool seeded;
 	if (seeded) {
@@ -407,6 +417,10 @@ static void seed_once(void) {
 	}
 	shuffle_state = seed;
 }
+
+// ---------------------------------------------------------------------------
+// the order layer
+// ---------------------------------------------------------------------------
 
 // (Re)allocates `order` as the identity and points pos at `start_entry`.
 static void order_identity(size_t start_entry) {
