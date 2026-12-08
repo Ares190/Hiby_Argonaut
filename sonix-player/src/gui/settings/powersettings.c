@@ -472,13 +472,6 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(standby_note, &font_ui_22, 0);
 	lv_label_set_text(standby_note, tr("power_standby_mem_note"));
 
-	lv_obj_t *standby_custom_note = lv_label_create(container);
-	lv_label_set_long_mode(standby_custom_note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(standby_custom_note, lv_pct(100));
-	lv_obj_add_style(standby_custom_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(standby_custom_note, &font_ui_22, 0);
-	lv_label_set_text(standby_custom_note, tr("power_custom_note"));
-
 	// The R1 charges through its PMIC, which takes a lower target voltage and a
 	// lower current rather than a percentage: two switches there, the slider
 	// everywhere else.
