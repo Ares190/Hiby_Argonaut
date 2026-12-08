@@ -43,9 +43,7 @@ static const struct {
 static const int STANDBY_AFTER[] = {1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 45, 60, 75, 90, 105, 120, 180, 240, 360, 480, 720};
 #define STANDBY_AFTER_COUNT ((int)(sizeof(STANDBY_AFTER) / sizeof(STANDBY_AFTER[0])))
 
-// The standby card while standby is off: as low as a plain toggle row.
-#define STANDBY_CLOSED_H 76
-#define STANDBY_OPEN_H 220
+// (standby card height is derived from its content; no hard-coded open/closed heights)
 
 static lv_obj_t *charge_value, *charge_slider;
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
@@ -112,12 +110,6 @@ static void standby_update_value_label(void) {
 	char buf[32];
 	snprintf(buf, sizeof(buf), "%d min", standby_minutes());
 	lv_label_set_text(standby_value_label, buf);
-}
-
-static void standby_set_expanded(bool expanded) {
-	if (!standby_card || !standby_stepper) return;
-	lv_obj_set_height(standby_card, expanded ? STANDBY_OPEN_H : STANDBY_CLOSED_H);
-	lv_obj_set_hidden(standby_stepper, !expanded);
 }
 
 static void standby_set_minutes(int minutes);
@@ -271,7 +263,7 @@ static void refresh_labels(void) {
 		lv_obj_remove_state(standby_switch, LV_STATE_CHECKED);
 	}
 	standby_update_value_label();
-	standby_set_expanded(standby);
+	settingsrow_toggle_slider_expanded(standby_card, standby);
 
 	// One card: the slider is only on it while the toggle is on.
 	bool auto_off = config_get_bool("power", "auto_off", false);
@@ -380,7 +372,6 @@ void powersettings_init(gui_config_t *cfg) {
 	// opens a numeric input for any value in the range.
 	standby_card = lv_obj_create(container);
 	lv_obj_set_width(standby_card, lv_pct(100));
-	lv_obj_set_height(standby_card, STANDBY_OPEN_H);
 	lv_obj_add_style(standby_card, &theme_style_card, 0);
 	lv_obj_set_style_radius(standby_card, 12, 0);
 	lv_obj_set_style_border_width(standby_card, 0, 0);
@@ -388,6 +379,7 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_hor(standby_card, 20, 0);
 	lv_obj_set_style_pad_ver(standby_card, 14, 0);
 	lv_obj_set_scrollable(standby_card, false);
+	lv_obj_set_event_bubble(standby_card, true);
 
 	// Name top left, switch top right, like every toggle row.
 	lv_obj_t *standby_name = lv_label_create(standby_card);
@@ -402,8 +394,8 @@ void powersettings_init(gui_config_t *cfg) {
 	standby_switch = settingsrow_switch(standby_card, standby_toggled_cb);
 	lv_obj_align(standby_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
 
-	// Everything below the name/switch sits in the stepper: value label,
-	// slider, Custom pill, stacked with fixed gaps so nothing collides.
+	// Everything below the name/switch sits in one group so the generic
+	// expand/collapse can show or hide it as a whole.
 	standby_stepper = lv_obj_create(standby_card);
 	lv_obj_set_size(standby_stepper, lv_pct(100), 150);
 	lv_obj_align(standby_stepper, LV_ALIGN_TOP_LEFT, 0, 44);
@@ -461,6 +453,14 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_width(custom_label, LV_SIZE_CONTENT);
 	lv_obj_set_style_pad_all(custom_label, 0, 0);
 	lv_obj_center(custom_label);
+
+	// Size the card to fit its content, then register it as a generic
+	// expandable toggle card (closed = standard row height, open = this height).
+	lv_obj_update_layout(standby_card);
+	lv_obj_set_height(standby_card,
+					  lv_obj_get_y(standby_stepper) + lv_obj_get_height(standby_stepper) +
+						  lv_obj_get_style_pad_bottom(standby_card, LV_PART_MAIN));
+	settingsrow_toggle_expandable(standby_card, standby_name, standby_switch, standby_stepper);
 
 	standby_update_value_label();
 	if (standby_slider) lv_slider_set_value(standby_slider, standby_after_index(), LV_ANIM_OFF);
