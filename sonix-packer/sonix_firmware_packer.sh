@@ -952,7 +952,8 @@ build_one() {
 	# Only a release has to pass the release check: a development build is
 	# meant to fail it, with its -dev version and dev- build_version.
 	if [ "${RELEASE_BUILD:-0}" = "1" ]; then
-		RELEASE_TAG=${RELEASE_TAG:-} sh "$SCRIPT_DIR/../tools/check-release-version.sh" "$JSON"
+		RELEASE_TAG=${RELEASE_TAG:-} python3 "$SCRIPT_DIR/../tools/check-release-version.py" "$JSON" \
+		|| die "$SYSTEM_INFO failed the release version check."
 	fi
 	say ""
 
