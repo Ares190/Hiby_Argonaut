@@ -7,7 +7,6 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
-#include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/config.h"
@@ -39,7 +38,7 @@ static const struct {
 #define STANDBY_MAX_MINUTES 720
 #define STANDBY_DEFAULT_MINUTES 1
 
-// Preset standby waits on the slider (minutes); Custom allows any value 1-720.
+// Preset standby waits on the slider (minutes).
 static const int STANDBY_AFTER[] = {1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 45, 60, 75, 90, 105, 120, 180, 240, 360, 480, 720};
 #define STANDBY_AFTER_COUNT ((int)(sizeof(STANDBY_AFTER) / sizeof(STANDBY_AFTER[0])))
 
@@ -49,11 +48,7 @@ static lv_obj_t *charge_value, *charge_slider;
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
 static lv_obj_t *led_on_switch, *led_off_switch, *led_off_card;
 static lv_obj_t *key_lock_switch;
-static lv_obj_t *standby_switch, *standby_value_label, *standby_slider, *standby_custom_btn,
-	*standby_stepper, *standby_card;
-static lv_obj_t *standby_input_layer, *standby_input_field;
-static keyboard_t *standby_input_keyboard;
-static bool standby_slider_syncing;
+static lv_obj_t *standby_switch, *standby_value_label, *standby_slider, *standby_stepper, *standby_card;
 static lv_obj_t *charge_note;
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
 
@@ -110,63 +105,6 @@ static void standby_update_value_label(void) {
 	char buf[32];
 	snprintf(buf, sizeof(buf), "%d min", standby_minutes());
 	lv_label_set_text(standby_value_label, buf);
-}
-
-static void standby_set_minutes(int minutes);
-
-static void standby_input_hide(void) {
-	if (standby_input_layer) lv_obj_set_hidden(standby_input_layer, true);
-	if (standby_input_field) {
-		lv_obj_remove_state(standby_input_field, LV_STATE_FOCUSED);
-		keyboard_show_caret(standby_input_field, false);
-	}
-}
-
-static void standby_input_accept_cb(lv_event_t *e) {
-	(void)e;
-	if (!standby_input_field) return;
-	const char *text = lv_textarea_get_text(standby_input_field);
-	char *end = NULL;
-	long minutes = strtol(text ? text : "", &end, 10);
-	if (end == text || !end || *end != '\0' || minutes < STANDBY_MIN_MINUTES || minutes > STANDBY_MAX_MINUTES) return;
-	standby_set_minutes((int)minutes);
-	if (standby_slider) {
-		standby_slider_syncing = true;
-		lv_slider_set_value(standby_slider, standby_after_index(), LV_ANIM_OFF);
-		standby_slider_syncing = false;
-	}
-	standby_input_hide();
-}
-
-static void standby_input_cancel_cb(lv_event_t *e) {
-	(void)e;
-	standby_input_hide();
-}
-
-static void standby_input_field_click_cb(lv_event_t *e) {
-	(void)e;
-	if (standby_input_keyboard && standby_input_field) {
-		keyboard_set_field(standby_input_keyboard, standby_input_field);
-		lv_obj_add_state(standby_input_field, LV_STATE_FOCUSED);
-		keyboard_show_caret(standby_input_field, true);
-	}
-}
-
-static void standby_input_show(void) {
-	if (!standby_input_layer || !standby_input_field) return;
-	char buf[16];
-	snprintf(buf, sizeof(buf), "%d", standby_minutes());
-	lv_textarea_set_text(standby_input_field, buf);
-	lv_obj_set_hidden(standby_input_layer, false);
-	lv_obj_move_foreground(standby_input_layer);
-	if (standby_input_keyboard) keyboard_set_field(standby_input_keyboard, standby_input_field);
-	lv_obj_add_state(standby_input_field, LV_STATE_FOCUSED);
-	keyboard_show_caret(standby_input_field, true);
-}
-
-static void standby_value_click_cb(lv_event_t *e) {
-	(void)e;
-	standby_input_show();
 }
 
 static void standby_set_minutes(int minutes) {
@@ -346,7 +284,6 @@ static void auto_off_toggled_cb(lv_event_t *e) {
 
 static void standby_slider_changed_cb(lv_event_t *e) {
 	(void)e;
-	if (standby_slider_syncing) return;
 	standby_set_minutes(STANDBY_AFTER[(int)lv_slider_get_value(standby_slider)]);
 }
 
@@ -358,18 +295,12 @@ static void standby_toggled_cb(lv_event_t *e) {
 	refresh_labels();
 }
 
-static void standby_input_screen_cb(lv_event_t *e) {
-	(void)e;
-	standby_input_hide();
-}
-
 void powersettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(powersettings_screen, cfg, "power");
 
 	// Suspend-to-RAM standby: suspends the player a while after the screen goes
 	// off to save battery, and playback resumes on wake. On by default. The wait
-	// is a numeric minute value (1-720), adjustable with the slider; Custom
-	// opens a numeric input for any value in the range.
+	// is chosen from preset minute values on the slider.
 	standby_card = lv_obj_create(container);
 	lv_obj_set_width(standby_card, lv_pct(100));
 	lv_obj_add_style(standby_card, &theme_style_card, 0);
@@ -397,7 +328,7 @@ void powersettings_init(gui_config_t *cfg) {
 	// Everything below the name/switch sits in one group so the generic
 	// expand/collapse can show or hide it as a whole.
 	standby_stepper = lv_obj_create(standby_card);
-	lv_obj_set_size(standby_stepper, lv_pct(100), 150);
+	lv_obj_set_size(standby_stepper, lv_pct(100), 70);
 	lv_obj_align(standby_stepper, LV_ALIGN_TOP_LEFT, 0, 44);
 	lv_obj_set_style_bg_opa(standby_stepper, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(standby_stepper, 0, 0);
@@ -430,29 +361,6 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_shadow_width(standby_slider, 8, LV_PART_KNOB);
 	theme_apply_slider_knob(standby_slider);
 	lv_obj_add_event_cb(standby_slider, standby_slider_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
-
-	standby_custom_btn = lv_btn_create(standby_stepper);
-	lv_obj_set_size(standby_custom_btn, LV_SIZE_CONTENT, 64);
-	lv_obj_align(standby_custom_btn, LV_ALIGN_TOP_MID, 0, 84);
-	lv_obj_add_style(standby_custom_btn, &theme_style_card, 0);
-	lv_obj_set_style_radius(standby_custom_btn, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_shadow_width(standby_custom_btn, 0, 0);
-	lv_obj_set_style_border_width(standby_custom_btn, 0, 0);
-	lv_obj_set_style_bg_color(standby_custom_btn, theme()->surface_pressed, 0);
-	lv_obj_set_style_bg_opa(standby_custom_btn, LV_OPA_COVER, 0);
-	lv_obj_set_style_pad_all(standby_custom_btn, 0, 0);
-	lv_obj_set_style_pad_hor(standby_custom_btn, 34, 0);
-	lv_obj_set_style_pad_ver(standby_custom_btn, 0, 0);
-	lv_obj_add_event_cb(standby_custom_btn, standby_value_click_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *custom_label = lv_label_create(standby_custom_btn);
-	lv_label_set_text(custom_label, tr("power_custom"));
-	lv_obj_add_style(custom_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(custom_label, &font_ui_24, 0);
-	lv_obj_set_style_text_color(custom_label, theme()->text_primary, 0);
-	lv_label_set_long_mode(custom_label, LV_LABEL_LONG_MODE_DOTS);
-	lv_obj_set_width(custom_label, LV_SIZE_CONTENT);
-	lv_obj_set_style_pad_all(custom_label, 0, 0);
-	lv_obj_center(custom_label);
 
 	// Size the card to fit its content, then register it as a generic
 	// expandable toggle card (closed = standard row height, open = this height).
@@ -525,67 +433,6 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note")
 																	   : tr("power_charge_limit_unavailable"));
 
-	lv_obj_add_event_cb(powersettings_screen, standby_input_screen_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
-	lv_obj_add_event_cb(powersettings_screen, standby_input_screen_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-
-	// Custom standby input overlay: tap Custom to type minutes directly.
-	standby_input_layer = lv_obj_create(powersettings_screen);
-	lv_obj_set_size(standby_input_layer, cfg->screen_width, cfg->screen_height);
-	lv_obj_align(standby_input_layer, LV_ALIGN_TOP_LEFT, 0, 0);
-	lv_obj_add_style(standby_input_layer, &theme_style_screen, 0);
-	lv_obj_set_style_bg_opa(standby_input_layer, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(standby_input_layer, 0, 0);
-	lv_obj_set_style_radius(standby_input_layer, 0, 0);
-	lv_obj_set_style_pad_all(standby_input_layer, 0, 0);
-	lv_obj_set_scrollable(standby_input_layer, false);
-	lv_obj_set_hidden(standby_input_layer, true);
-
-	lv_obj_t *standby_input_title = lv_label_create(standby_input_layer);
-	lv_label_set_text(standby_input_title, tr("power_standby_mem"));
-	lv_label_set_long_mode(standby_input_title, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(standby_input_title, &theme_style_text, 0);
-	lv_obj_set_style_text_font(standby_input_title, &font_ui_24, 0);
-	lv_obj_align(standby_input_title, LV_ALIGN_TOP_LEFT, cfg->padding + 56 + 14, cfg->padding + cfg->top_bar_height + 10);
-
-	lv_obj_t *standby_input_hint = lv_label_create(standby_input_layer);
-	lv_label_set_text(standby_input_hint, "1-720 min");
-	lv_label_set_long_mode(standby_input_hint, LV_LABEL_LONG_WRAP);
-	lv_obj_add_style(standby_input_hint, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(standby_input_hint, &font_ui_22, 0);
-	lv_obj_align(standby_input_hint, LV_ALIGN_TOP_LEFT, cfg->padding + 56 + 14, cfg->padding + cfg->top_bar_height + 42);
-
-	lv_obj_t *standby_input_cancel = lv_btn_create(standby_input_layer);
-	lv_obj_set_size(standby_input_cancel, 56, 56);
-	lv_obj_align(standby_input_cancel, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_set_style_bg_opa(standby_input_cancel, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_pad_all(standby_input_cancel, 0, 0);
-	lv_obj_set_style_border_width(standby_input_cancel, 0, 0);
-	lv_obj_set_style_shadow_width(standby_input_cancel, 0, 0);
-	lv_obj_add_event_cb(standby_input_cancel, standby_input_cancel_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *standby_input_cancel_icon = lv_image_create(standby_input_cancel);
-	lv_image_set_src(standby_input_cancel_icon, &icon_close);
-	lv_obj_add_style(standby_input_cancel_icon, &theme_style_icon, 0);
-	lv_obj_center(standby_input_cancel_icon);
-
-	standby_input_field = lv_textarea_create(standby_input_layer);
-	lv_textarea_set_one_line(standby_input_field, true);
-	lv_textarea_set_max_length(standby_input_field, 3);
-	lv_textarea_set_accepted_chars(standby_input_field, "0123456789");
-	lv_textarea_set_placeholder_text(standby_input_field, "1-720");
-	lv_obj_set_size(standby_input_field, cfg->screen_width - 2 * cfg->padding, 62);
-	lv_obj_set_scrollbar_mode(standby_input_field, LV_SCROLLBAR_MODE_OFF);
-	lv_obj_align(standby_input_field, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 92);
-	lv_obj_add_style(standby_input_field, &theme_style_card, 0);
-	lv_obj_set_style_radius(standby_input_field, 12, 0);
-	lv_obj_set_style_border_width(standby_input_field, 0, 0);
-	lv_obj_set_style_shadow_width(standby_input_field, 0, 0);
-	lv_obj_set_style_pad_all(standby_input_field, 14, 0);
-	lv_obj_set_style_text_font(standby_input_field, &font_ui_24, 0);
-	keyboard_style_caret(standby_input_field);
-	lv_obj_add_event_cb(standby_input_field, standby_input_field_click_cb, LV_EVENT_CLICKED, NULL);
-
-	standby_input_keyboard = keyboard_create(standby_input_layer, cfg->screen_width, 316, standby_input_field, NULL,
-										 "ok", standby_input_accept_cb, NULL);
 
 	// Everything saved becomes effective now, at startup -- including the LED
 	// standby option, which lives in led.c rather than power.c.
