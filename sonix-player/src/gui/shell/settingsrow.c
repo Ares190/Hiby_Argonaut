@@ -565,13 +565,24 @@ lv_obj_t *settingsrow_toggle_slider(lv_obj_t *parent, const char *name, int step
 
 	// Everything below the name/switch lives in one container so the generic
 	// expand/collapse can show or hide it as a group.
+	//
+	// The group spans the card's full width, side padding included, and takes
+	// that padding back as its own. Its children land exactly where they would
+	// as direct children of the card, but the slider knob -- which reaches past
+	// the ends of the track -- now overhangs into the group's padding instead of
+	// past the group's edge, where it would be clipped.
+	int pad_l = lv_obj_get_style_pad_left(card, LV_PART_MAIN);
+	int pad_r = lv_obj_get_style_pad_right(card, LV_PART_MAIN);
+	lv_obj_update_layout(card);
 	lv_obj_t *content = lv_obj_create(card);
-	lv_obj_set_width(content, lv_pct(100));
+	lv_obj_set_width(content, lv_obj_get_width(card));
 	lv_obj_set_height(content, TOGGLE_SLIDER_OPEN_H - 28 - 42);
-	lv_obj_align(content, LV_ALIGN_TOP_LEFT, 0, 42);
+	lv_obj_align(content, LV_ALIGN_TOP_LEFT, -pad_l, 42);
 	lv_obj_set_style_bg_opa(content, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(content, 0, 0);
 	lv_obj_set_style_pad_all(content, 0, 0);
+	lv_obj_set_style_pad_left(content, pad_l, 0);
+	lv_obj_set_style_pad_right(content, pad_r, 0);
 	lv_obj_set_scrollable(content, false);
 	lv_obj_set_event_bubble(content, true);
 
