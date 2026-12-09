@@ -521,7 +521,7 @@ void settingsrow_toggle_expandable(lv_obj_t *card, lv_obj_t *name, lv_obj_t *tog
 	lv_obj_set_user_data(card, te);
 }
 
-void settingsrow_toggle_slider_expanded(lv_obj_t *card, bool expanded) {
+void settingsrow_toggle_expanded(lv_obj_t *card, bool expanded) {
 	toggle_expand_t *te = card ? lv_obj_get_user_data(card) : NULL;
 	if (!te) {
 		return;
@@ -585,33 +585,10 @@ lv_obj_t *settingsrow_toggle_slider(lv_obj_t *parent, const char *name, int step
 	lv_obj_set_ext_click_area(slider, 20);
 
 	// Step marks as on the plain slider card; without them the control stops
-	// reading as a slider with a handful of positions.
+	// reading as a slider with a handful of positions. They live in `content`,
+	// so they hide with the slider when the card collapses.
 	lv_obj_update_layout(card);
-
-	lv_obj_t *ticks = lv_obj_create(content);
-	lv_obj_set_size(ticks, lv_obj_get_width(slider), SLIDER_TICK_HEIGHT);
-	// Centred on the track, like settingsrow_slider.
-	lv_obj_set_pos(ticks, lv_obj_get_x(slider), lv_obj_get_y(slider) + (SLIDER_TRACK_HEIGHT - SLIDER_TICK_HEIGHT) / 2);
-	lv_obj_set_style_bg_opa(ticks, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(ticks, 0, 0);
-	lv_obj_set_style_pad_all(ticks, 0, 0);
-	lv_obj_set_scrollable(ticks, false);
-	lv_obj_set_clickable(ticks, false);
-	lv_obj_update_layout(ticks);
-
-	for (int i = 1; i < steps - 1 && steps <= SLIDER_TICK_MAX_STEPS; i++) {
-		lv_obj_t *tick = lv_obj_create(ticks);
-		lv_obj_set_size(tick, SLIDER_TICK_WIDTH, SLIDER_TICK_HEIGHT);
-		lv_obj_set_pos(tick, ((lv_obj_get_width(slider) - SLIDER_TICK_WIDTH) * i) / (steps - 1), 0);
-		lv_obj_set_style_radius(tick, LV_RADIUS_CIRCLE, 0);
-		// Same light mark as the plain slider card: it must show on the accent
-		// fill and on the grey trough alike.
-		lv_obj_set_style_bg_color(tick, lv_color_white(), 0);
-		lv_obj_set_style_bg_opa(tick, LV_OPA_60, 0);
-		lv_obj_set_style_border_width(tick, 0, 0);
-		lv_obj_set_clickable(tick, false);
-		lv_obj_set_scrollable(tick, false);
-	}
+	make_ticks(content, slider, steps, lv_obj_get_y(slider) + (SLIDER_TRACK_HEIGHT - SLIDER_TICK_HEIGHT) / 2);
 
 	settingsrow_toggle_expandable(card, name_label, toggle, content);
 

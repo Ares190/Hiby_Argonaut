@@ -1,12 +1,8 @@
 #include "powersettings.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
-#include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/theme.h"
 #include "src/system/core/config.h"
@@ -32,23 +28,16 @@ static const struct {
 };
 #define AUTO_OFF_COUNT ((int)(sizeof(AUTO_OFF) / sizeof(AUTO_OFF[0])))
 
-// How long the screen stays dark before standby. Saved in seconds under
-// [power] standby_mem_seconds, which power.c reads at startup.
-#define STANDBY_MIN_MINUTES 1
-#define STANDBY_MAX_MINUTES 720
-#define STANDBY_DEFAULT_MINUTES 1
-
-// Preset standby waits on the slider (minutes).
+// How long the screen stays dark before standby, in minutes. Saved in seconds
+// under [power] standby_mem_seconds, which power.c reads at startup.
 static const int STANDBY_AFTER[] = {1, 2, 3, 4, 5, 10, 15, 20, 25, 30, 45, 60, 75, 90, 105, 120, 180, 240, 360, 480, 720};
 #define STANDBY_AFTER_COUNT ((int)(sizeof(STANDBY_AFTER) / sizeof(STANDBY_AFTER[0])))
-
-// (standby card height is derived from its content; no hard-coded open/closed heights)
 
 static lv_obj_t *charge_value, *charge_slider;
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
 static lv_obj_t *led_on_switch, *led_off_switch, *led_off_card;
 static lv_obj_t *key_lock_switch;
-static lv_obj_t *standby_switch, *standby_value_label, *standby_slider, *standby_stepper, *standby_card;
+static lv_obj_t *standby_switch, *standby_value, *standby_slider, *standby_card;
 static lv_obj_t *charge_note;
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
 
@@ -76,43 +65,17 @@ static int auto_off_index(void) {
 	return 1;
 }
 
-// A wait saved by hand that is not one of the four lands on the next one up,
-// or on the longest.
-static int standby_minutes_clamped(int minutes) {
-	if (minutes < STANDBY_MIN_MINUTES) return STANDBY_MIN_MINUTES;
-	if (minutes > STANDBY_MAX_MINUTES) return STANDBY_MAX_MINUTES;
-	return minutes;
-}
-
-static int standby_minutes(void) {
-	int seconds = (int)config_get_int("power", "standby_mem_seconds", STANDBY_DEFAULT_MINUTES * 60);
-	int minutes = (seconds + 59) / 60;
-	return standby_minutes_clamped(minutes);
-}
-
+// A wait saved by hand that is not one of the presets lands on the longest
+// preset not above it (or the shortest).
 static int standby_after_index(void) {
-	int minutes = standby_minutes();
-	int best = 0;
+	int minutes = (int)config_get_int("power", "standby_mem_seconds", STANDBY_AFTER[0] * 60) / 60;
+	int index = 0;
 	for (int i = 0; i < STANDBY_AFTER_COUNT; i++) {
-		if (STANDBY_AFTER[i] == minutes) return i;
-		if (STANDBY_AFTER[i] < minutes) best = i;
+		if (STANDBY_AFTER[i] <= minutes) {
+			index = i;
+		}
 	}
-	return best;
-}
-
-static void standby_update_value_label(void) {
-	if (!standby_value_label) return;
-	char buf[32];
-	snprintf(buf, sizeof(buf), "%d min", standby_minutes());
-	lv_label_set_text(standby_value_label, buf);
-}
-
-static void standby_set_minutes(int minutes) {
-	minutes = standby_minutes_clamped(minutes);
-	config_set_int("power", "standby_mem_seconds", minutes * 60);
-	config_save();
-	powersettings_apply();
-	standby_update_value_label();
+	return index;
 }
 
 // --- applying them ---
@@ -146,7 +109,7 @@ void powersettings_apply(void) {
 	// Suspend-to-RAM standby, on by default: saves battery by suspending the
 	// player shortly after the screen goes off.
 	power_set_standby_enabled(config_get_bool("power", "standby_mem", true));
-	power_set_standby_after((uint32_t)standby_minutes() * 60u);
+	power_set_standby_after((uint32_t)STANDBY_AFTER[standby_after_index()] * 60u);
 
 	// The LED master switch comes first: with it off there is nothing for the
 	// standby option to turn off, and led.c keeps the charge indicator alive
@@ -193,24 +156,16 @@ static void refresh_labels(void) {
 
 	set_checked(key_lock_switch, config_get_bool("power", "lock_keys_screen_off", false));
 
-	// Standby and its wait, on one card like the automatic power-off below.
+	// Standby and automatic power-off: one card each, the slider only on it
+	// while the toggle is on.
 	bool standby = config_get_bool("power", "standby_mem", true);
-	if (standby) {
-		lv_obj_add_state(standby_switch, LV_STATE_CHECKED);
-	} else {
-		lv_obj_remove_state(standby_switch, LV_STATE_CHECKED);
-	}
-	standby_update_value_label();
-	settingsrow_toggle_slider_expanded(standby_card, standby);
+	set_checked(standby_switch, standby);
+	lv_label_set_text_fmt(standby_value, "%d min", STANDBY_AFTER[standby_after_index()]);
+	settingsrow_toggle_expanded(standby_card, standby);
 
-	// One card: the slider is only on it while the toggle is on.
 	bool auto_off = config_get_bool("power", "auto_off", false);
-	if (auto_off) {
-		lv_obj_add_state(auto_off_switch, LV_STATE_CHECKED);
-	} else {
-		lv_obj_remove_state(auto_off_switch, LV_STATE_CHECKED);
-	}
-	settingsrow_toggle_slider_expanded(auto_off_card, auto_off);
+	set_checked(auto_off_switch, auto_off);
+	settingsrow_toggle_expanded(auto_off_card, auto_off);
 }
 
 static void charge_changed_cb(lv_event_t *e) {
@@ -282,9 +237,13 @@ static void auto_off_toggled_cb(lv_event_t *e) {
 	refresh_labels();
 }
 
-static void standby_slider_changed_cb(lv_event_t *e) {
+static void standby_after_changed_cb(lv_event_t *e) {
 	(void)e;
-	standby_set_minutes(STANDBY_AFTER[(int)lv_slider_get_value(standby_slider)]);
+	int index = (int)lv_slider_get_value(standby_slider);
+	config_set_int("power", "standby_mem_seconds", STANDBY_AFTER[index] * 60);
+	config_save();
+	powersettings_apply();
+	refresh_labels();
 }
 
 static void standby_toggled_cb(lv_event_t *e) {
@@ -299,79 +258,12 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(powersettings_screen, cfg, "power");
 
 	// Suspend-to-RAM standby: suspends the player a while after the screen goes
-	// off to save battery, and playback resumes on wake. On by default. The wait
-	// is chosen from preset minute values on the slider.
-	standby_card = lv_obj_create(container);
-	lv_obj_set_width(standby_card, lv_pct(100));
-	lv_obj_add_style(standby_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(standby_card, 12, 0);
-	lv_obj_set_style_border_width(standby_card, 0, 0);
-	lv_obj_set_style_shadow_width(standby_card, 0, 0);
-	lv_obj_set_style_pad_hor(standby_card, 20, 0);
-	lv_obj_set_style_pad_ver(standby_card, 14, 0);
-	lv_obj_set_scrollable(standby_card, false);
-	lv_obj_set_event_bubble(standby_card, true);
-
-	// Name top left, switch top right, like every toggle row.
-	lv_obj_t *standby_name = lv_label_create(standby_card);
-	lv_label_set_text(standby_name, tr("power_standby_mem"));
-	lv_obj_add_style(standby_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(standby_name, &font_ui_24, 0);
-	lv_label_set_long_mode(standby_name, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(standby_name, lv_pct(100));
-	lv_obj_set_style_pad_right(standby_name, 68 + 16, 0);
-	lv_obj_align(standby_name, LV_ALIGN_TOP_LEFT, 0, 0);
-
-	standby_switch = settingsrow_switch(standby_card, standby_toggled_cb);
-	lv_obj_align(standby_switch, LV_ALIGN_TOP_RIGHT, 0, -4);
-
-	// Everything below the name/switch sits in one group so the generic
-	// expand/collapse can show or hide it as a whole.
-	standby_stepper = lv_obj_create(standby_card);
-	lv_obj_set_size(standby_stepper, lv_pct(100), 70);
-	lv_obj_align(standby_stepper, LV_ALIGN_TOP_LEFT, 0, 44);
-	lv_obj_set_style_bg_opa(standby_stepper, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(standby_stepper, 0, 0);
-	lv_obj_set_style_pad_all(standby_stepper, 0, 0);
-	// Reserve knob overhang on both sides so the slider is never cut.
-	lv_obj_set_style_pad_hor(standby_stepper, 13, 0);
-	lv_obj_set_scrollable(standby_stepper, false);
-
-	standby_value_label = lv_label_create(standby_stepper);
-	lv_obj_add_style(standby_value_label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(standby_value_label, &font_ui_24, 0);
-	lv_obj_set_style_text_align(standby_value_label, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_width(standby_value_label, lv_pct(100));
-	lv_obj_align(standby_value_label, LV_ALIGN_TOP_MID, 0, 0);
-
-	standby_slider = lv_slider_create(standby_stepper);
-	lv_obj_set_width(standby_slider, lv_pct(100));
-	lv_slider_set_range(standby_slider, 0, STANDBY_AFTER_COUNT - 1);
-	lv_slider_set_mode(standby_slider, LV_SLIDER_MODE_NORMAL);
-	lv_obj_set_height(standby_slider, 10);
-	lv_obj_align(standby_slider, LV_ALIGN_TOP_MID, 0, 34);
-	lv_obj_set_ext_click_area(standby_slider, 20);
-	lv_obj_add_style(standby_slider, &theme_style_slider_track, LV_PART_MAIN);
-	lv_obj_set_style_radius(standby_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_opa(standby_slider, LV_OPA_COVER, LV_PART_INDICATOR);
-	lv_obj_add_style(standby_slider, &theme_style_accent_bg, LV_PART_INDICATOR);
-	lv_obj_set_style_radius(standby_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
-	lv_obj_set_style_bg_color(standby_slider, lv_color_white(), LV_PART_KNOB);
-	lv_obj_set_style_pad_all(standby_slider, 8, LV_PART_KNOB);
-	lv_obj_set_style_shadow_width(standby_slider, 8, LV_PART_KNOB);
-	theme_apply_slider_knob(standby_slider);
-	lv_obj_add_event_cb(standby_slider, standby_slider_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
-
-	// Size the card to fit its content, then register it as a generic
-	// expandable toggle card (closed = standard row height, open = this height).
-	lv_obj_update_layout(standby_card);
-	lv_obj_set_height(standby_card,
-					  lv_obj_get_y(standby_stepper) + lv_obj_get_height(standby_stepper) +
-						  lv_obj_get_style_pad_bottom(standby_card, LV_PART_MAIN));
-	settingsrow_toggle_expandable(standby_card, standby_name, standby_switch, standby_stepper);
-
-	standby_update_value_label();
-	if (standby_slider) lv_slider_set_value(standby_slider, standby_after_index(), LV_ANIM_OFF);
+	// off to save battery, and playback resumes on wake. On by default. Toggle
+	// and "after how long" on one card, like the automatic power-off below.
+	standby_card = settingsrow_toggle_slider(container, "power_standby_mem", STANDBY_AFTER_COUNT, &standby_switch,
+											 &standby_value, &standby_slider, standby_toggled_cb,
+											 standby_after_changed_cb);
+	lv_slider_set_value(standby_slider, standby_after_index(), LV_ANIM_OFF);
 
 	lv_obj_t *standby_note = lv_label_create(container);
 	lv_label_set_long_mode(standby_note, LV_LABEL_LONG_WRAP);
@@ -432,7 +324,6 @@ void powersettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(charge_note, &font_ui_22, 0);
 	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note")
 																	   : tr("power_charge_limit_unavailable"));
-
 
 	// Everything saved becomes effective now, at startup -- including the LED
 	// standby option, which lives in led.c rather than power.c.

@@ -92,7 +92,7 @@ void settingsrow_toggle_expandable(lv_obj_t *card, lv_obj_t *name, lv_obj_t *tog
 // Grows the card to show its content, or collapses it to a plain toggle row.
 // Works for any card made with settingsrow_toggle_expandable() (including one
 // built by settingsrow_toggle_slider()).
-void settingsrow_toggle_slider_expanded(lv_obj_t *card, bool expanded);
+void settingsrow_toggle_expanded(lv_obj_t *card, bool expanded);
 
 // ---------------------------------------------------------------------------
 // Pill cards
