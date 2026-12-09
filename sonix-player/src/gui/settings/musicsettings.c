@@ -273,7 +273,7 @@ static void fade_refresh_labels(void) {
 	} else {
 		lv_obj_remove_state(fade_switch, LV_STATE_CHECKED);
 	}
-	settingsrow_toggle_slider_expanded(fade_card, on);
+	settingsrow_toggle_expanded(fade_card, on);
 }
 
 static void fade_toggle_cb(lv_event_t *e) {
@@ -351,7 +351,7 @@ static void soundfield_refresh(void) {
 	} else {
 		lv_obj_remove_state(soundfield_switch, LV_STATE_CHECKED);
 	}
-	settingsrow_toggle_slider_expanded(soundfield_card, on);
+	settingsrow_toggle_expanded(soundfield_card, on);
 }
 
 static void soundfield_toggle_cb(lv_event_t *e) {
@@ -421,7 +421,7 @@ static void crossfeed_refresh(void) {
 	} else {
 		lv_obj_remove_state(crossfeed_switch, LV_STATE_CHECKED);
 	}
-	settingsrow_toggle_slider_expanded(crossfeed_card, on);
+	settingsrow_toggle_expanded(crossfeed_card, on);
 
 	// The two detail cards disappear while crossfeed is off: they are numbers
 	// that affect nothing, and leaving them there to be dragged is worse than
@@ -535,7 +535,7 @@ static void balance_refresh(void) {
 	} else {
 		lv_obj_remove_state(balance_switch, LV_STATE_CHECKED);
 	}
-	settingsrow_toggle_slider_expanded(balance_card, on);
+	settingsrow_toggle_expanded(balance_card, on);
 }
 
 static void balance_toggle_cb(lv_event_t *e) {
