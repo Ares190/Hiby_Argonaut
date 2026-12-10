@@ -9,4 +9,4 @@ fi
 docker run --rm \
  --mount "type=bind,source=$ROOT,target=/source,readonly" \
  --mount "type=bind,source=$ROOT/artifacts/sonix-zero-r1,target=/output" \
- sonix-zero-r1-firmware-builder:local python3 /source/scripts/firmware-r1/repack-compat.py
+ sonix-zero-r1-firmware-builder:local python3 /source/tools/firmware-r1/repack-compat.py

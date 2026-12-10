@@ -30,12 +30,12 @@ if p.is_file():
  if not (b/'backup.json').exists():(b/'backup.json').write_text(json.dumps({'binary_sha256':sha,'binary_size':p.stat().st_size},indent=2)+'\n')
  print('Preserved current binary:',b)
 PY
-"$ROOT/scripts/build-zero-r1.sh"
-docker build -t sonix-zero-r1-firmware-builder:local "$ROOT/scripts/firmware-r1"
+"$ROOT/tools/build-zero-r1.sh"
+docker build -t sonix-zero-r1-firmware-builder:local "$ROOT/tools/firmware-r1"
 docker run --rm \
  -e OUTPUT_UID="$(id -u)" -e OUTPUT_GID="$(id -g)" \
  --mount "type=volume,source=sonix-zero-r1-work-v1,target=/work" \
  --mount "type=bind,source=$ROOT,target=/source,readonly" \
  --mount "type=bind,source=$BASE,target=/input/r1_original.upt,readonly" \
  --mount "type=bind,source=$ROOT/artifacts/sonix-zero-r1,target=/output" \
- sonix-zero-r1-firmware-builder:local bash /source/scripts/firmware-r1/pack.sh
+ sonix-zero-r1-firmware-builder:local bash /source/tools/firmware-r1/pack.sh

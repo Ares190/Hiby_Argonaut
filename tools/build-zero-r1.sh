@@ -19,7 +19,7 @@ if [ "$#" -gt 0 ]; then
  echo "Usage: $0 [--check]" >&2
  exit 2
 fi
-docker build -t sonix-zero-r1-builder:local "$ROOT/scripts/r1-builder"
+docker build -t sonix-zero-r1-builder:local "$ROOT/tools/r1-builder"
 # The Mac source mount is read-only. All compilation uses Linux storage so
 # glibc's .os and .oS files stay distinct on default case-insensitive macOS.
 mkdir -p "$ROOT/artifacts/sonix-zero-r1"
@@ -29,4 +29,4 @@ docker run --rm \
  --mount "type=volume,source=sonix-zero-r1-work-v1,target=/work" \
  --mount "type=bind,source=$ROOT,target=/source,readonly" \
  --mount "type=bind,source=$ROOT/artifacts/sonix-zero-r1,target=/output" \
- sonix-zero-r1-builder:local sh /source/scripts/r1-builder/prepare.sh
+ sonix-zero-r1-builder:local sh /source/tools/r1-builder/prepare.sh

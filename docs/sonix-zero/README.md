@@ -52,7 +52,7 @@ Linux API (`eventfd`, `prctl`, ALSA). Поэтому она не являетс�
 Из корня проекта:
 
 ```sh
-./scripts/run-zero-preview.sh
+./tools/run-zero-preview.sh
 ```
 
 Скрипт использует уже установленные SDL2 и FreeType из Homebrew. Если их нет:
@@ -66,7 +66,7 @@ play/pause, `T` — сравнение палитр, `Esc` — выход. Кн�
 Вариант приложения для Finder:
 
 ```sh
-./scripts/run-zero-preview.sh --build-app
+./tools/run-zero-preview.sh --build-app
 open sonix-player/build_preview/SonixZeroPreview.app
 ```
 
@@ -79,7 +79,7 @@ open sonix-player/build_preview/SonixZeroPreview.app
 Получение снимков без графической сессии:
 
 ```sh
-./scripts/run-zero-preview.sh --screenshots "$PWD/docs/sonix-zero/screenshots"
+./tools/run-zero-preview.sh --screenshots "$PWD/docs/sonix-zero/screenshots"
 for image in docs/sonix-zero/screenshots/*.bmp; do
   sips -s format png "$image" --out "${image%.bmp}.png"
 done
@@ -174,7 +174,7 @@ Docker Desktop должен быть установлен и запущен. И�
 
 ```sh
 cd /path/to/sonix-zero
-./scripts/build-zero-r1.sh
+./tools/build-zero-r1.sh
 ```
 
 При успехе файл появится в `artifacts/sonix-zero-r1/sonix_player` вместе с SHA256
@@ -203,7 +203,7 @@ Sonix не передаёт ключ шифрования в локальный 
 Сценарий обновлён: `/source` — исходный проект только для чтения; `/work` —
 постоянный Docker volume `sonix-zero-r1-work-v1` на файловой системе Linux.
 Результат записывается в `artifacts/sonix-zero-r1` на Mac. Повторный запуск —
-та же команда `./scripts/build-zero-r1.sh`.
+та же команда `./tools/build-zero-r1.sh`.
 
 При обнаружении незавершённого GCC stage1 и Linux headers сценарий переносит
 установленные инструменты и скачанные архивы, затем запускает bootstrap с glibc.
@@ -293,7 +293,7 @@ SONIX ZERO возвращаются исходные иконки и компо�
   отключение prev/next на прямом эфире.
 - Проверены ключи переводов и `git diff --check`.
 
-Повторить эти проверки на Mac можно командой `python3 scripts/check-zero-ui.py`.
+Повторить эти проверки на Mac можно командой `python3 tools/check-zero-ui.py`.
 Она не требует FreeType: для headless-теста используются TinyTTF и те же файлы
 шрифтов. Это проверка LVGL-компоновки с демонстрационными данными, а не аппаратный
 тест R1. Снимки: `music-lvgl.png`, `music-more-lvgl.png`, `sport-lvgl.png` и
@@ -301,6 +301,6 @@ SONIX ZERO возвращаются исходные иконки и компо�
 
 **Новый target-бинарник этой версии ещё не получен.** Файл
 `artifacts/sonix-zero-r1/sonix_player` до повторной сборки остаётся прошлой версией.
-Запуск новой сборки — `./scripts/build-zero-r1.sh`; toolchain и зависимости
+Запуск новой сборки — `./tools/build-zero-r1.sh`; toolchain и зависимости
 сохраняются в Docker volume. Уже испытанный файл дополнительно сохранён в
 `artifacts/sonix-zero-r1/previous-working/sonix_player` с его SHA256SUMS.

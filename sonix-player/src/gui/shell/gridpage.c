@@ -12,6 +12,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/icons.h"
@@ -60,7 +61,7 @@ static void remember_grid(lv_obj_t *grid,gui_config_t *cfg,const grid_entry_t *e
 
 
 static void unavailable_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || pulldown_active()) {
 		return; // this was a swipe across the tile, not a tap on it
 	}
 
@@ -74,7 +75,7 @@ static void unavailable_cb(lv_event_t *e) {
 }
 
 static void action_cb(lv_event_t *e) {
-	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active()) {
+	if (player_sheet_drag_active() || switcher_back_drag_active() || coverflow_drag_active() || pulldown_active()) {
 		return; // a swipe, not a tap
 	}
 

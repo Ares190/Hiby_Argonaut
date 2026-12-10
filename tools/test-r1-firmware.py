@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('verify',ROOT/'scripts/verify-r1-upt.py')
+spec=importlib.util.spec_from_file_location('verify',ROOT/'tools/verify-r1-upt.py')
 v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
 BASE=ROOT/'artifacts/sonix-zero-r1/firmware-input/r1_original.upt'
 

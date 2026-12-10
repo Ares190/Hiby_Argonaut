@@ -84,4 +84,4 @@ if [ ! -f rockbox-toolchain/.sonix-complete ]; then
  touch rockbox-toolchain/.sonix-complete
  rm -f rockbox-toolchain/.sonix-resume-glibc
 fi
-sh /source/scripts/r1-builder/build.sh
+sh /source/tools/r1-builder/build.sh

@@ -27,7 +27,7 @@ cmp "$PLAYER/sonix_player" /output/sonix_player
 READELF=$PLAYER/rockbox-toolchain/bin/mipsel-rockbox-linux-gnu-readelf
 cd "$PLAYER"
 make check-abi
-python3 "$SOURCE/scripts/verify-r1-upt.py" /input/r1_original.upt --ota-only --report "$STAGE/original-ota-report.json" > "$STAGE/original-verify.log"
+python3 "$SOURCE/tools/verify-r1-upt.py" /input/r1_original.upt --ota-only --report "$STAGE/original-ota-report.json" > "$STAGE/original-verify.log"
 python3 - "$STAGE/original-ota-report.json" <<'PYBASE'
 import json,sys
 r=json.load(open(sys.argv[1]))
@@ -40,10 +40,10 @@ if [ -f "$SOURCE/sonix-packer/kernel/modules.builtin-R1" ]; then cp "$SOURCE/son
 cp /input/r1_original.upt "$PACKER/r1_original.upt"
 cp "$PLAYER/sonix_player" "$PACKER/sonix_player"
 cp "$PLAYER/sonix_launch" "$PACKER/sonix_launch"
-cp "$SOURCE/scripts/firmware-r1/sonix_player.sh" "$PACKER/assets/R1/usr/bin/sonix_player.sh"
+cp "$SOURCE/tools/firmware-r1/sonix_player.sh" "$PACKER/assets/R1/usr/bin/sonix_player.sh"
 chmod 755 "$PACKER/assets/R1/usr/bin/sonix_player.sh"
-cp "$SOURCE/scripts/firmware-r1/just-listen.jpeg" "$PACKER/assets/R1/etc/logo.jpeg"
-cp "$SOURCE/scripts/firmware-r1/just-listen.jpeg" "$PACKER/assets/R1/etc/boot-logo/just-listen.jpeg"
+cp "$SOURCE/tools/firmware-r1/just-listen.jpeg" "$PACKER/assets/R1/etc/logo.jpeg"
+cp "$SOURCE/tools/firmware-r1/just-listen.jpeg" "$PACKER/assets/R1/etc/boot-logo/just-listen.jpeg"
 python3 - "$PACKER" <<'PY'
 from pathlib import Path
 import sys
@@ -55,10 +55,10 @@ PY
 # The existing model-specific packer supplies rootfs permissions, R1 modules,
 # the original OTA envelope, and the same LZO/512-KiB/MD5 format as HiBy.
 bash "$PACKER/sonix_firmware_packer.sh" > "$STAGE/packer.log" 2>&1 || { cat "$STAGE/packer.log" >&2; exit 1; }
-python3 "$SOURCE/scripts/verify-r1-upt.py" "$PACKER/r1.upt" --require-compatibility \
+python3 "$SOURCE/tools/verify-r1-upt.py" "$PACKER/r1.upt" --require-compatibility \
  --expected-player "$PLAYER/sonix_player" --expected-launch "$PLAYER/sonix_launch" \
- --expected-launcher "$SOURCE/scripts/firmware-r1/sonix_player.sh" \
- --expected-assets "$PACKER/assets/R1" --expected-logo "$SOURCE/scripts/firmware-r1/just-listen.jpeg" \
+ --expected-launcher "$SOURCE/tools/firmware-r1/sonix_player.sh" \
+ --expected-assets "$PACKER/assets/R1" --expected-logo "$SOURCE/tools/firmware-r1/just-listen.jpeg" \
  --expected-kernel "$SOURCE/sonix-packer/kernel/xImage-R1" --readelf "$READELF" \
  --report "$STAGE/firmware-report.json" > "$STAGE/verify.log" || { cat "$STAGE/verify.log" >&2; exit 1; }
 python3 - "$STAGE" "$SOURCE" <<'PY'

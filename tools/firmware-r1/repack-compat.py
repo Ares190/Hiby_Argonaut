@@ -4,7 +4,7 @@ from pathlib import Path
 import datetime, importlib.util, json, os, shutil, subprocess, tempfile
 
 source=Path('/source');out=Path('/output/firmware');image=out/'r1.upt'
-spec=importlib.util.spec_from_file_location('verify',source/'scripts/verify-r1-upt.py')
+spec=importlib.util.spec_from_file_location('verify',source/'tools/verify-r1-upt.py')
 v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
 old=json.loads((out/'firmware-report.json').read_text())
 v.require(v.digest(image)==old['sha256'],'Candidate differs from the previous full rootfs verification')

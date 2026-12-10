@@ -16,7 +16,7 @@ SHA256 `a2d7cb13573a9155eab0f366ea3d7063cca44e27777fcc6bcc55123d267ad568`.
 Пакер R1 исправлен. Для текущего уже собранного образа подготовлена команда:
 
 ```sh
-./scripts/repack-zero-r1-compat.sh
+./tools/repack-zero-r1-compat.sh
 ```
 
 Она использует готовый локальный Docker-образ упаковщика, добавляет только этот
@@ -44,7 +44,7 @@ Linux-проверка распаковала rootfs, сверила 104 рес�
 
 ```sh
 cd /path/to/sonix-zero
-./scripts/build-zero-firmware-r1.sh
+./tools/build-zero-firmware-r1.sh
 ```
 
 Скрипт использует прежний кеш toolchain, пересобирает текущий плеер, затем в локальном
@@ -72,7 +72,7 @@ Docker упаковывает и проверяет образ. Инструме
 `/usr/bin/sonix_player` прежней Sonix.
 
 В профиле постоянной прошивки используется отдельный
-`scripts/firmware-r1/sonix_player.sh`: он всегда запускает встроенный
+`tools/firmware-r1/sonix_player.sh`: он всегда запускает встроенный
 `/usr/bin/sonix_player` через существующий `sonix_launch` (или непосредственно,
 если supervisor отсутствует). Карта, флаг `copy-from-sd0` и Developer Mode не
 участвуют в выборе бинарника. Старый флаг может оставаться на userdata, но этим
