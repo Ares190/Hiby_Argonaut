@@ -11,6 +11,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/spinner.h"
 #include "src/gui/shell/switcher.h"
@@ -28,6 +29,7 @@
 #include "src/system/streaming/streamturn.h"
 #include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/subsoniccache.h"
+#include "src/system/streaming/subsonicdl.h"
 #include "src/system/device/system.h"
 
 // ---------------------------------------------------------------------------
@@ -360,6 +362,47 @@ static void list_unloaded_cb(lv_event_t *e) {
 	}
 }
 
+static bool song_list_kind(job_kind_t kind) {
+	return kind == JOB_ALBUM_TRACKS || kind == JOB_PLAYLIST_TRACKS || kind == JOB_RANDOM;
+}
+
+// The song the download menu was opened on. The menu is modal, so one is
+// enough; it is copied, not pointed at, so a list reload cannot change it.
+static subsonic_song_t menu_song;
+
+static void do_download_song(void *user) {
+	(void)user;
+	if (!menu_song.id[0]) {
+		return;
+	}
+	if (subsonicdl_exists(&menu_song)) {
+		toast_success("already_downloaded");
+		return;
+	}
+	if (!subsonicdl_start(&menu_song)) {
+		gui_notify_popup("download_failed");
+		return;
+	}
+	toast_success("download_started");
+}
+
+static void row_menu_cb(lv_event_t *e) {
+	lv_event_stop_bubbling(e);
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	if (index < 0 || index >= result_count) {
+		return;
+	}
+	menu_song = result_songs[index];
+
+	popover_item_t item = {0};
+	item.label = "download";
+	item.action = do_download_song;
+	popover_show(lv_event_get_current_target(e), &item, 1);
+}
+
 static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index) {
 	lv_obj_t *row = lv_btn_create(list_container);
 	lv_obj_set_size(row, lv_pct(100), 88);
@@ -417,6 +460,24 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		lv_obj_set_height(sub, lv_font_get_line_height(&font_ui_18));
 		lv_obj_add_style(sub, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(sub, &font_ui_18, 0);
+	}
+
+	// Songs can be kept on the card; the other lists are only ways of reaching
+	// songs, and their rows already do their one job when tapped.
+	if (song_list_kind(result_kind)) {
+		lv_obj_t *menu_btn = lv_btn_create(row);
+		lv_obj_set_size(menu_btn, 44, 44);
+		lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_border_width(menu_btn, 0, 0);
+		lv_obj_set_style_shadow_width(menu_btn, 0, 0);
+		lv_obj_set_style_pad_all(menu_btn, 0, 0);
+		lv_obj_add_event_cb(menu_btn, row_menu_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+
+		lv_obj_t *dots = lv_image_create(menu_btn);
+		lv_image_set_src(dots, &icon_ellipsis_vertical);
+		lv_obj_add_style(dots, &theme_style_icon, 0);
+		lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
+		lv_obj_center(dots);
 	}
 
 	return row;
@@ -1419,6 +1480,19 @@ static void build_list_page(gui_config_t *cfg) {
 	player_sheet_attach_drag(list_container, true);
 }
 
+static void download_done_async(void *user) {
+	if ((intptr_t)user) {
+		toast_success("download_complete");
+	} else {
+		gui_notify_popup("download_failed");
+	}
+}
+
+static void download_done(bool ok, const char *path) {
+	(void)path;
+	gui_post(download_done_async, (void *)(intptr_t)ok);
+}
+
 void subsonicpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < QOBUZART_SLOTS; i++) {
 		slot_owner[i] = -1;
@@ -1436,6 +1510,7 @@ void subsonicpage_init(gui_config_t *cfg) {
 	build_busy_layer();
 
 	subsoniccache_set_slow_start_cb(on_slow_start);
+	subsonicdl_set_done_cb(download_done);
 	device_state_add_prepare_cb(subsonic_prepare_track);
 
 	lv_timer_create(queue_watch_cb, 1000, NULL);
