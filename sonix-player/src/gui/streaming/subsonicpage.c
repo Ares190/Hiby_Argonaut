@@ -1,0 +1,1455 @@
+#include "subsonicpage.h"
+
+#include <malloc.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "src/gui/fonts/fonts.h"
+#include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/icons.h"
+#include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/settingsrow.h"
+#include "src/gui/shell/spinner.h"
+#include "src/gui/shell/switcher.h"
+#include "src/gui/shell/theme.h"
+#include "src/gui/shell/toast.h"
+#include "src/gui/streaming/qobuzart.h"
+#include "src/gui/wireless/wifisettings.h"
+#include "src/system/core/lang.h"
+#include "src/system/core/utils.h"
+#include "src/system/decode/growfile.h"
+#include "src/system/net/wifi.h"
+#include "src/system/net/wifitransfer.h"
+#include "src/system/playback/device_state.h"
+#include "src/system/playback/playlist.h"
+#include "src/system/streaming/streamturn.h"
+#include "src/system/streaming/subsonic.h"
+#include "src/system/streaming/subsoniccache.h"
+#include "src/system/device/system.h"
+
+// ---------------------------------------------------------------------------
+// Subsonic front end.
+//
+// Everything that talks to the network blocks, so it runs on one worker thread
+// with one slot for the job to do; results come back through gui_post(), the
+// bridge that is safe from another thread. See qobuzpage.c, whose shape this
+// page follows.
+// ---------------------------------------------------------------------------
+
+#define SUBSONIC_PAGE_LIMIT 50
+#define SUBSONIC_MAX_HELD (4 * SUBSONIC_PAGE_LIMIT)
+
+static lv_obj_t *login_screen;
+static lv_obj_t *list_screen;
+static lv_obj_t *settings_screen;
+
+lv_obj_t *subsonic_screen;
+
+typedef enum {
+	JOB_NONE = 0,
+	JOB_LOGIN,
+	JOB_ARTISTS,
+	JOB_ARTIST_ALBUMS,
+	JOB_ALBUM_TRACKS,
+	JOB_NEWEST,
+	JOB_PLAYLISTS,
+	JOB_PLAYLIST_TRACKS,
+	JOB_RANDOM,
+	JOB_PLAY,
+} job_kind_t;
+
+typedef struct {
+	job_kind_t kind;
+	char url[SUBSONIC_SERVER_MAX];
+	char text[SUBSONIC_TEXT_MAX];	// user name, or the title of the list
+	char text2[SUBSONIC_USER_MAX]; // password
+	char id_text[SUBSONIC_ID_MAX]; // album, artist or playlist identifier
+	int index;
+	int offset;
+} job_t;
+
+static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t job_ready = PTHREAD_COND_INITIALIZER;
+static job_t pending;
+static bool have_pending;
+static bool worker_started;
+
+static unsigned job_serial;
+
+static subsonic_song_t result_songs[SUBSONIC_MAX_HELD];
+static subsonic_album_t result_albums[SUBSONIC_MAX_HELD];
+static subsonic_artist_t result_artists[SUBSONIC_MAX_HELD];
+static subsonic_playlist_t result_playlists[SUBSONIC_MAX_HELD];
+static int result_count;
+static int result_from;
+static job_kind_t result_kind;
+static char result_error[256];
+static char result_title[SUBSONIC_TEXT_MAX];
+
+static job_kind_t list_kind;
+
+static bool page_more;
+static bool page_loading;
+
+static void submit(const job_t *job) {
+	pthread_mutex_lock(&job_lock);
+	pending = *job;
+	have_pending = true;
+	job_serial++;
+	pthread_cond_signal(&job_ready);
+	pthread_mutex_unlock(&job_lock);
+}
+
+// ---------------------------------------------------------------------------
+// the busy veil
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *busy_layer;
+
+static void busy_hide(void) {
+	if (busy_layer) {
+		lv_obj_set_hidden(busy_layer, true);
+	}
+}
+
+static void busy_show(const char *text) {
+	(void)text;
+	if (!busy_layer) {
+		return;
+	}
+	lv_obj_set_hidden(busy_layer, false);
+	lv_obj_move_foreground(busy_layer);
+}
+
+static void build_busy_layer(void) {
+	busy_layer = lv_obj_create(lv_layer_sys());
+	lv_obj_set_size(busy_layer, lv_pct(100), lv_pct(100));
+	lv_obj_set_pos(busy_layer, 0, 0);
+	lv_obj_set_style_bg_color(busy_layer, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(busy_layer, LV_OPA_50, 0);
+	lv_obj_set_style_border_width(busy_layer, 0, 0);
+	lv_obj_set_style_radius(busy_layer, 0, 0);
+	lv_obj_set_scrollable(busy_layer, false);
+	lv_obj_set_hidden(busy_layer, true);
+	lv_obj_set_flex_flow(busy_layer, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(busy_layer, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	lv_obj_t *spin = spinner_create(busy_layer, &icon_loader_big);
+	lv_obj_set_style_image_recolor(spin, lv_color_white(), 0);
+	lv_obj_set_style_image_recolor_opa(spin, LV_OPA_COVER, 0);
+}
+
+// ---------------------------------------------------------------------------
+// the list
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *list_container;
+static lv_obj_t *list_title;
+static lv_obj_t *list_empty;
+
+static void rebuild_home(void);
+static void row_clicked_cb(lv_event_t *e);
+
+static void duration_text(int seconds, char *out, size_t size) {
+	if (seconds <= 0) {
+		out[0] = '\0';
+		return;
+	}
+	snprintf(out, size, "%d:%02d", seconds / 60, seconds % 60);
+}
+
+static void run(const job_t *job, const char *waiting_text);
+
+#define ROW_THUMB 56
+
+// --- cover art -------------------------------------------------------------
+
+static lv_obj_t *row_thumbs[SUBSONIC_MAX_HELD];
+static char row_cover_url[SUBSONIC_MAX_HELD][QOBUZART_URL_MAX];
+static cover_image_t row_images[SUBSONIC_MAX_HELD];
+static bool row_has_image[SUBSONIC_MAX_HELD];
+static bool row_art_failed[SUBSONIC_MAX_HELD];
+
+// The token that claims the shared cover slots: only its address matters.
+static const char subsonic_art_owner;
+
+static int slot_owner[QOBUZART_SLOTS];
+static lv_timer_t *art_timer;
+
+static bool art_any_pending(void) {
+	for (int i = 0; i < QOBUZART_SLOTS; i++) {
+		if (slot_owner[i] >= 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void art_wake(void) {
+	if (art_timer) {
+		lv_timer_resume(art_timer);
+	}
+}
+
+static void art_release_slot(int slot) {
+	if (slot < 0 || slot >= QOBUZART_SLOTS) {
+		return;
+	}
+	qobuzart_release(&subsonic_art_owner, slot);
+	slot_owner[slot] = -1;
+}
+
+static void art_request_visible(void);
+
+static void art_poll_cb(lv_timer_t *timer) {
+	bool freed = false;
+	if (!art_any_pending()) {
+		lv_timer_pause(timer);
+		return;
+	}
+
+	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
+		int row = slot_owner[slot];
+		if (row < 0 || row >= SUBSONIC_MAX_HELD || !row_thumbs[row]) {
+			continue;
+		}
+		cover_image_t image;
+		bool finished = false;
+		if (!qobuzart_take(&subsonic_art_owner, slot, &image, &finished)) {
+			if (finished) {
+				row_art_failed[row] = true;
+				freed = true;
+				slot_owner[slot] = -1;
+			}
+			continue;
+		}
+
+		cover_free(&row_images[row]);
+		row_images[row] = image;
+		row_has_image[row] = true;
+		lv_obj_remove_style(row_thumbs[row], &theme_style_icon, 0);
+		lv_obj_set_style_image_recolor_opa(row_thumbs[row], LV_OPA_TRANSP, 0);
+		lv_obj_set_style_radius(row_thumbs[row], 6, 0);
+		lv_obj_set_style_clip_corner(row_thumbs[row], true, 0);
+		lv_image_set_src(row_thumbs[row], &row_images[row].dsc);
+
+		slot_owner[slot] = -1;
+		freed = true;
+	}
+
+	if (freed) {
+		art_request_visible();
+	}
+}
+
+static void art_request_visible(void) {
+	if (!list_container) {
+		return;
+	}
+
+	int32_t view_top = lv_obj_get_scroll_y(list_container);
+	int32_t view_height = lv_obj_get_height(list_container);
+	int32_t margin = view_height / 2;
+
+	uint32_t children = lv_obj_get_child_count(list_container);
+	for (uint32_t c = 0; c < children && c < SUBSONIC_MAX_HELD; c++) {
+		int row = (int)c;
+		if (!row_thumbs[row] || row_has_image[row] || row_art_failed[row] || !row_cover_url[row][0]) {
+			continue;
+		}
+
+		lv_obj_t *widget = lv_obj_get_child(list_container, (int32_t)c);
+		int32_t y = lv_obj_get_y(widget);
+		int32_t h = lv_obj_get_height(widget);
+		if (y + h < view_top - margin || y > view_top + view_height + margin) {
+			continue;
+		}
+
+		bool queued = false;
+		for (int slot = 0; slot < QOBUZART_SLOTS && !queued; slot++) {
+			queued = slot_owner[slot] == row;
+		}
+		if (queued) {
+			continue;
+		}
+
+		int free_slot = -1;
+		for (int slot = 0; slot < QOBUZART_SLOTS && free_slot < 0; slot++) {
+			if (slot_owner[slot] < 0) {
+				free_slot = slot;
+			}
+		}
+		if (free_slot < 0) {
+			return;
+		}
+
+		slot_owner[free_slot] = row;
+		art_wake();
+		qobuzart_request(&subsonic_art_owner, free_slot, row_cover_url[row], ROW_THUMB);
+	}
+}
+
+static void maybe_load_more(void);
+
+static void list_scrolled_cb(lv_event_t *e) {
+	(void)e;
+	art_request_visible();
+	maybe_load_more();
+}
+
+static void art_forget_rows(void) {
+	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
+		art_release_slot(slot);
+	}
+	for (int row = 0; row < SUBSONIC_MAX_HELD; row++) {
+		row_thumbs[row] = NULL;
+		row_cover_url[row][0] = '\0';
+		row_has_image[row] = false;
+		row_art_failed[row] = false;
+		cover_free(&row_images[row]);
+	}
+}
+
+static void art_drop_pictures(void) {
+	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
+		art_release_slot(slot);
+	}
+	for (int row = 0; row < SUBSONIC_MAX_HELD; row++) {
+		if (row_thumbs[row] && row_has_image[row]) {
+			lv_image_set_src(row_thumbs[row], &icon_music2);
+			lv_obj_add_style(row_thumbs[row], &theme_style_icon, 0);
+			lv_obj_set_style_image_recolor_opa(row_thumbs[row], LV_OPA_COVER, 0);
+			lv_obj_set_style_clip_corner(row_thumbs[row], false, 0);
+			lv_obj_set_style_radius(row_thumbs[row], 0, 0);
+		}
+		row_has_image[row] = false;
+		cover_free(&row_images[row]);
+	}
+}
+
+#define ART_DROP_DELAY_MS 20000
+static lv_timer_t *art_drop_timer;
+
+static void art_drop_cb(lv_timer_t *timer) {
+	lv_timer_pause(timer);
+	art_drop_pictures();
+	malloc_trim(0);
+}
+
+static void list_loaded_cb(lv_event_t *e) {
+	(void)e;
+	if (art_drop_timer) {
+		lv_timer_pause(art_drop_timer);
+	}
+	if (!list_container) {
+		return;
+	}
+	art_wake();
+	lv_obj_update_layout(list_container);
+	art_request_visible();
+}
+
+static void list_unloaded_cb(lv_event_t *e) {
+	(void)e;
+	if (art_drop_timer) {
+		lv_timer_reset(art_drop_timer);
+		lv_timer_resume(art_drop_timer);
+	}
+}
+
+static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index) {
+	lv_obj_t *row = lv_btn_create(list_container);
+	lv_obj_set_size(row, lv_pct(100), 88);
+	lv_obj_add_style(row, &theme_style_card, 0);
+	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	theme_card_shape(row, 12);
+
+	lv_obj_set_style_shadow_width(row, 0, 0);
+	lv_obj_set_style_pad_hor(row, 16, 0);
+	lv_obj_set_style_pad_ver(row, 0, 0);
+	lv_obj_set_style_pad_column(row, 8, 0);
+	lv_obj_set_scrollable(row, false);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_event_bubble(row, true);
+	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+
+	if (cover_url && cover_url[0] && index < SUBSONIC_MAX_HELD) {
+		lv_obj_t *thumb = lv_image_create(row);
+		lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
+		lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
+		lv_image_set_src(thumb, &icon_music2);
+		lv_obj_add_style(thumb, &theme_style_icon, 0);
+		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
+		lv_obj_set_event_bubble(thumb, true);
+		row_thumbs[index] = thumb;
+		snprintf(row_cover_url[index], sizeof(row_cover_url[0]), "%s", cover_url);
+	}
+
+	lv_obj_t *texts = lv_obj_create(row);
+	lv_obj_set_flex_grow(texts, 1);
+	lv_obj_set_height(texts, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(texts, 0, 0);
+	lv_obj_set_style_border_width(texts, 0, 0);
+	lv_obj_set_style_pad_all(texts, 0, 0);
+	lv_obj_set_style_pad_row(texts, 6, 0);
+	lv_obj_set_scrollable(texts, false);
+	lv_obj_set_event_bubble(texts, true);
+	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(texts, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+	lv_obj_t *label = lv_label_create(texts);
+	lv_label_set_text(label, name);
+	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+	lv_obj_set_width(label, lv_pct(100));
+	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_22));
+	lv_obj_add_style(label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+
+	if (detail && detail[0]) {
+		lv_obj_t *sub = lv_label_create(texts);
+		lv_label_set_text(sub, detail);
+		lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
+		lv_obj_set_width(sub, lv_pct(100));
+		lv_obj_set_height(sub, lv_font_get_line_height(&font_ui_18));
+		lv_obj_add_style(sub, &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(sub, &font_ui_18, 0);
+	}
+
+	return row;
+}
+
+static void fill_list(int from) {
+	if (from == 0) {
+		art_forget_rows();
+		lv_obj_clean(list_container);
+	}
+	list_kind = result_kind;
+
+	for (int i = from; i < result_count; i++) {
+		char detail[400];
+
+		switch (result_kind) {
+		case JOB_ALBUM_TRACKS:
+		case JOB_PLAYLIST_TRACKS:
+		case JOB_RANDOM: {
+			const subsonic_song_t *t = &result_songs[i];
+			char length[16];
+			duration_text(t->duration, length, sizeof(length));
+			snprintf(detail, sizeof(detail), "%s%s%s", t->artist, length[0] ? " \xC2\xB7 " : "", length);
+			char cover[QOBUZART_URL_MAX];
+			if (!subsonic_cover_url(t->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
+				cover[0] = '\0';
+			}
+			make_row(t->title, detail, cover, i);
+			break;
+		}
+		case JOB_ARTIST_ALBUMS:
+		case JOB_NEWEST: {
+			const subsonic_album_t *a = &result_albums[i];
+			if (a->year > 0) {
+				snprintf(detail, sizeof(detail), "%s \xC2\xB7 %d", a->artist, a->year);
+			} else {
+				snprintf(detail, sizeof(detail), "%s", a->artist);
+			}
+			char cover[QOBUZART_URL_MAX];
+			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
+				cover[0] = '\0';
+			}
+			make_row(a->title, detail, cover, i);
+			break;
+		}
+		case JOB_ARTISTS: {
+			const subsonic_artist_t *a = &result_artists[i];
+			char count[48];
+			snprintf(count, sizeof(count), tr("%d albums"), a->album_count);
+			char cover[QOBUZART_URL_MAX];
+			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
+				cover[0] = '\0';
+			}
+			make_row(a->name, a->album_count > 0 ? count : "", cover, i);
+			break;
+		}
+		case JOB_PLAYLISTS: {
+			const subsonic_playlist_t *p = &result_playlists[i];
+			char count[48];
+			snprintf(count, sizeof(count), tr("%d songs"), p->song_count);
+			char cover[QOBUZART_URL_MAX];
+			if (!subsonic_cover_url(p->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
+				cover[0] = '\0';
+			}
+			make_row(p->name, count, cover, i);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+
+	lv_obj_update_layout(list_container);
+	art_request_visible();
+
+	lv_obj_set_hidden(list_empty, result_count != 0);
+	lv_label_set_text(list_title, result_title);
+}
+
+// ---------------------------------------------------------------------------
+// what comes back from the worker, on the GUI thread
+// ---------------------------------------------------------------------------
+
+static void job_done_cb(void *user) {
+	(void)user;
+	busy_hide();
+
+	if (result_error[0]) {
+		gui_notify_popup(result_error);
+		page_loading = false;
+		return;
+	}
+
+	switch (result_kind) {
+	case JOB_LOGIN:
+		rebuild_home();
+		switch_screen(subsonic_screen);
+		toast_success("signed_in");
+		break;
+
+	case JOB_PLAY:
+		break;
+
+	default:
+		fill_list(result_from);
+		page_loading = false;
+		page_more = (result_count - result_from == SUBSONIC_PAGE_LIMIT) && result_count < SUBSONIC_MAX_HELD;
+		if (lv_screen_active() != list_screen && result_from == 0) {
+			switch_screen(list_screen);
+		}
+		break;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// playback
+// ---------------------------------------------------------------------------
+
+#define PREFETCH_AHEAD 2
+
+static void slow_start_async(void *user) {
+	int seconds = (int)(intptr_t)user;
+	char message[128];
+	snprintf(message, sizeof(message), tr("stream_slow_connection"), seconds);
+	gui_notify_popup(message);
+}
+
+static void on_slow_start(int seconds) { gui_post(slow_start_async, (void *)(intptr_t)seconds); }
+
+static bool waiting_for_track;
+static bool track_is_playable(const char *path);
+static void prefetch_urgent(const char *wanted_path);
+
+static void resume_if_waiting_async(void *user) {
+	(void)user;
+	if (!waiting_for_track) {
+		return;
+	}
+	if (wifitransfer_get_enabled()) {
+		return;
+	}
+	int index = playlist_current_index();
+	char path[512];
+	if (index < 0 || !playlist_path_at(index, path, sizeof(path))) {
+		return;
+	}
+	if (subsoniccache_owns(path) && !track_is_playable(path)) {
+		return;
+	}
+	waiting_for_track = false;
+	device_state_play_queue_index(index);
+	player_refresh_now_playing();
+}
+
+static bool track_is_playable(const char *path) {
+	subsonic_key_t key = subsoniccache_key_from_path(path);
+	if (subsoniccache_find(key, NULL, 0)) {
+		return true;
+	}
+	bool growing = growfile_is_growing(path);
+	bool downloading = key != 0 && subsoniccache_downloading_key() == key;
+	return growing || downloading;
+}
+
+static void downloading_note_async(void *user) {
+	(void)user;
+	gui_notify_popup("downloading");
+}
+
+static bool subsonic_prepare_track(const char *path) {
+	if (!subsoniccache_owns(path)) {
+		waiting_for_track = false;
+		return true;
+	}
+	if (track_is_playable(path)) {
+		waiting_for_track = false;
+		return true;
+	}
+	subsoniccache_set_network_wanted(true);
+	waiting_for_track = true;
+	device_state_stop();
+	prefetch_urgent(path);
+	gui_post(downloading_note_async, NULL);
+	return false;
+}
+
+static void cover_ready_async(void *user) {
+	char *path = user;
+	device_state_t state;
+	device_state_get(&state);
+	if (path && strcmp(path, state.current_file) == 0) {
+		player_refresh_now_playing();
+	}
+	free(path);
+}
+
+static void play_started_async(void *user) {
+	(void)user;
+	player_refresh_now_playing();
+	switch_screen(player_screen);
+}
+
+// Builds the stream URL and starts the cache download. Worker thread only.
+static bool prepare_song(const subsonic_song_t *song, char *out, size_t size) {
+	subsonic_key_t key = subsoniccache_key(song->id);
+	char url[SUBSONIC_URL_MAX];
+	if (!subsonic_stream_url(song, url, sizeof(url))) {
+		return false;
+	}
+	return subsoniccache_start(key, song->suffix, url, song->duration, out, size);
+}
+
+// ---------------------------------------------------------------------------
+// prefetching on its own thread
+// ---------------------------------------------------------------------------
+
+static pthread_mutex_t prefetch_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t prefetch_ready = PTHREAD_COND_INITIALIZER;
+
+static subsonic_key_t prefetch_want_key;
+static bool prefetch_started;
+
+static subsonic_key_t prefetch_failed_key;
+static uint32_t prefetch_failed_ms;
+#define PREFETCH_RETRY_MS 4000
+
+static subsonic_song_t queued_songs[SUBSONIC_MAX_HELD];
+static int queued_count;
+
+static void *prefetch_main(void *arg);
+
+static void prefetch_submit(int index) {
+	(void)index;
+	pthread_mutex_lock(&prefetch_lock);
+	if (!prefetch_started) {
+		pthread_t thread;
+		if (pthread_create(&thread, NULL, prefetch_main, NULL) == 0) {
+			pthread_detach(thread);
+			prefetch_started = true;
+		}
+	}
+	pthread_cond_broadcast(&prefetch_ready);
+	pthread_mutex_unlock(&prefetch_lock);
+}
+
+static int queued_index_of(subsonic_key_t key) {
+	for (int i = 0; i < queued_count; i++) {
+		if (subsoniccache_key(queued_songs[i].id) == key) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void prefetch_urgent(const char *wanted_path) {
+	subsonic_key_t key = subsoniccache_key_from_path(wanted_path);
+	if (key == 0) {
+		return;
+	}
+	pthread_mutex_lock(&prefetch_lock);
+	prefetch_want_key = key;
+	pthread_cond_broadcast(&prefetch_ready);
+	pthread_mutex_unlock(&prefetch_lock);
+}
+
+static void *prefetch_main(void *arg) {
+	(void)arg;
+	thread_be_background("subsonic prefetch");
+
+	for (;;) {
+		pthread_mutex_lock(&prefetch_lock);
+		while (prefetch_want_key == 0) {
+			pthread_cond_wait(&prefetch_ready, &prefetch_lock);
+		}
+		subsonic_key_t key = prefetch_want_key;
+		pthread_mutex_unlock(&prefetch_lock);
+
+		if (key == prefetch_failed_key && lv_tick_get() - prefetch_failed_ms < PREFETCH_RETRY_MS) {
+			usleep(300 * 1000);
+			continue;
+		}
+
+		int index = queued_index_of(key);
+		if (index < 0) {
+			prefetch_failed_key = key;
+			prefetch_failed_ms = lv_tick_get();
+			pthread_mutex_lock(&prefetch_lock);
+			if (prefetch_want_key == key) {
+				prefetch_want_key = 0;
+			}
+			pthread_mutex_unlock(&prefetch_lock);
+			continue;
+		}
+
+		subsonic_song_t song = queued_songs[index];
+		subsoniccache_wait_idle();
+
+		pthread_mutex_lock(&prefetch_lock);
+		bool moved_on = prefetch_want_key != key;
+		pthread_mutex_unlock(&prefetch_lock);
+		if (moved_on) {
+			continue;
+		}
+
+		char path[512];
+		bool ok = prepare_song(&song, path, sizeof(path));
+		if (ok) {
+			subsoniccache_note_played(path);
+			if (prefetch_failed_key == key) {
+				prefetch_failed_key = 0;
+			}
+		} else {
+			fprintf(stderr, "subsonic: %016llx does not download: %s\n", key, subsoniccache_last_error());
+			prefetch_failed_key = key;
+			prefetch_failed_ms = lv_tick_get();
+		}
+
+		// However it went, this request has been served: the watchdog recomputes
+		// on its next pass.
+		pthread_mutex_lock(&prefetch_lock);
+		if (prefetch_want_key == key) {
+			prefetch_want_key = 0;
+		}
+		bool superseded = prefetch_want_key != 0 && prefetch_want_key != key;
+		pthread_mutex_unlock(&prefetch_lock);
+
+		if (ok && superseded && subsoniccache_downloading_key() == key) {
+			fprintf(stderr, "subsonic: %016llx had started but is no longer needed, dropping it\n", key);
+			subsoniccache_abandon_all();
+		}
+
+		if (ok && !superseded) {
+			gui_post(resume_if_waiting_async, NULL);
+		}
+	}
+	return NULL;
+}
+
+// The queue watchdog, once a second on the GUI thread.
+static void queue_watch_cb(lv_timer_t *timer) {
+	(void)timer;
+
+	bool library_queue = playlist_is_library_backed();
+	if (library_queue) {
+		subsoniccache_set_protected(NULL, 0);
+		waiting_for_track = false;
+	}
+
+	bool transfer_on = wifitransfer_get_enabled();
+	if (transfer_on) {
+		waiting_for_track = false;
+	}
+
+	int count = playlist_count();
+	int current = playlist_current_index();
+
+	static char queued[SUBSONICCACHE_PROTECTED_MAX][512];
+	static const char *queued_ptr[SUBSONICCACHE_PROTECTED_MAX];
+	int protect = 0;
+	for (int i = current; !library_queue && i >= 0 && i < count && protect < SUBSONICCACHE_PROTECTED_MAX; i++) {
+		if (playlist_path_at(i, queued[protect], sizeof(queued[0]))) {
+			queued_ptr[protect] = queued[protect];
+			protect++;
+		}
+	}
+	if (!library_queue) {
+		subsoniccache_set_protected(queued_ptr, protect);
+	}
+
+	subsonic_key_t want_key = 0;
+	if (!library_queue && !transfer_on && current >= 0 && queued_count > 0) {
+		for (int i = current; i <= current + PREFETCH_AHEAD && i < count && want_key == 0; i++) {
+			char path[512];
+			if (!playlist_path_at(i, path, sizeof(path)) || !subsoniccache_owns(path)) {
+				continue;
+			}
+			subsonic_key_t key = subsoniccache_key_from_path(path);
+			if (key != 0 && !subsoniccache_find(key, NULL, 0)) {
+				want_key = key;
+			}
+		}
+	}
+
+	pthread_mutex_lock(&prefetch_lock);
+	if (want_key != prefetch_want_key) {
+		prefetch_want_key = want_key;
+		pthread_cond_broadcast(&prefetch_ready);
+	}
+	pthread_mutex_unlock(&prefetch_lock);
+
+	if (waiting_for_track) {
+		int index = playlist_current_index();
+		char wanted[512];
+		if (index >= 0 && playlist_path_at(index, wanted, sizeof(wanted)) && !subsoniccache_owns(wanted)) {
+			waiting_for_track = false;
+		}
+	}
+
+	subsoniccache_set_network_wanted(want_key != 0 || waiting_for_track);
+}
+
+static void do_play(int index) {
+	if (index < 0 || index >= result_count) {
+		return;
+	}
+
+	const subsonic_song_t *song = &result_songs[index];
+
+	streamturn_abandon_all();
+
+	char path[512];
+	if (!prepare_song(song, path, sizeof(path))) {
+		const char *why = subsoniccache_last_error();
+		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+		return;
+	}
+
+	subsoniccache_note_played(path);
+
+	char cover[QOBUZART_URL_MAX];
+	cover[0] = '\0';
+	subsonic_cover_url(song->cover_id, 0, cover, sizeof(cover));
+
+	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
+								 song->album_id, song->track, NULL);
+
+	static char paths[SUBSONIC_MAX_HELD][512];
+	static const char *path_ptr[SUBSONIC_MAX_HELD];
+
+	queued_count = 0;
+	int start = 0;
+	for (int i = 0; i < result_count && queued_count < SUBSONIC_MAX_HELD; i++) {
+		if (i == index) {
+			start = queued_count;
+			snprintf(paths[queued_count], sizeof(paths[0]), "%s", path);
+		} else {
+			subsoniccache_path(subsoniccache_key(result_songs[i].id), result_songs[i].suffix, paths[queued_count],
+							   sizeof(paths[0]));
+		}
+		path_ptr[queued_count] = paths[queued_count];
+		queued_songs[queued_count] = result_songs[i];
+		queued_count++;
+	}
+
+	if (queued_count == 0) {
+		return;
+	}
+
+	for (int i = 0; i < queued_count; i++) {
+		if (i == start) {
+			continue;
+		}
+		const subsonic_song_t *t = &queued_songs[i];
+		subsoniccache_write_sidecars(subsoniccache_key(t->id), t->suffix, t->title, t->artist, t->album, t->album_id,
+									 t->track, NULL);
+	}
+
+	device_state_play_list(path_ptr, queued_count, start);
+
+	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
+								 song->album_id, song->track, cover);
+
+	gui_post(play_started_async, NULL);
+	prefetch_submit(start);
+}
+
+// ---------------------------------------------------------------------------
+// the worker
+// ---------------------------------------------------------------------------
+
+static bool job_pages(job_kind_t kind) {
+	return kind != JOB_PLAYLISTS && kind != JOB_RANDOM;
+}
+
+static bool job_is_list(job_kind_t kind) { return kind != JOB_PLAY && kind != JOB_LOGIN && kind != JOB_NONE; }
+
+static void *worker_main(void *arg) {
+	(void)arg;
+
+	for (;;) {
+		pthread_mutex_lock(&job_lock);
+		while (!have_pending) {
+			pthread_cond_wait(&job_ready, &job_lock);
+		}
+		job_t job = pending;
+		have_pending = false;
+		unsigned serial = job_serial;
+		pthread_mutex_unlock(&job_lock);
+
+		result_error[0] = '\0';
+		int off = job.offset;
+		int want = SUBSONIC_PAGE_LIMIT;
+		int n = 0;
+
+		switch (job.kind) {
+		case JOB_LOGIN:
+			if (!subsonic_login(job.url, job.text, job.text2)) {
+				snprintf(result_error, sizeof(result_error), "%s", subsonic_last_error());
+			}
+			break;
+
+		case JOB_ARTISTS:
+			n = subsonic_get_artists(off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("artists"));
+			break;
+
+		case JOB_ARTIST_ALBUMS:
+			n = subsonic_get_artist_albums(job.id_text, off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_ALBUM_TRACKS: {
+			subsonic_album_t album;
+			n = subsonic_get_album(job.id_text, &album, result_songs + off, off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+		}
+
+		case JOB_NEWEST:
+			n = subsonic_get_newest_albums(off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("recently_added"));
+			break;
+
+		case JOB_PLAYLISTS:
+			n = subsonic_get_playlists(result_playlists, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("playlists"));
+			break;
+
+		case JOB_PLAYLIST_TRACKS:
+			n = subsonic_get_playlist_songs(job.id_text, result_songs + off, off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_RANDOM:
+			n = subsonic_get_random_songs(result_songs, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("random_songs"));
+			break;
+
+		case JOB_PLAY:
+			do_play(job.index);
+			break;
+
+		default:
+			break;
+		}
+
+		if (n < 0) {
+			snprintf(result_error, sizeof(result_error), "%s", subsonic_last_error());
+			n = 0;
+		}
+
+		// A late answer to a request that no longer matters is dropped.
+		if (serial != job_serial) {
+			continue;
+		}
+
+		if (job.kind != JOB_PLAY) {
+			result_kind = job.kind;
+			result_from = off;
+			result_count = off + n;
+		}
+
+		gui_post(job_done_cb, NULL);
+	}
+	return NULL;
+}
+
+static void start_worker(void) {
+	if (worker_started) {
+		return;
+	}
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, worker_main, NULL) == 0) {
+		pthread_detach(thread);
+		worker_started = true;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// history
+// ---------------------------------------------------------------------------
+
+#define LIST_HISTORY_DEPTH 8
+static job_t list_history[LIST_HISTORY_DEPTH];
+static int list_history_len;
+static job_t current_list_job;
+static bool have_current_list;
+
+static bool list_back_has_step(void) { return list_history_len > 0; }
+
+static bool list_back_guard(void) {
+	if (list_history_len == 0) {
+		have_current_list = false;
+		return false;
+	}
+	job_t previous = list_history[--list_history_len];
+	have_current_list = true;
+	current_list_job = previous;
+	page_more = false;
+	page_loading = false;
+	start_worker();
+	busy_show("loading");
+	submit(&previous);
+	return true;
+}
+
+static void run(const job_t *job, const char *waiting_text) {
+	if (job_is_list(job->kind)) {
+		bool same = have_current_list && current_list_job.kind == job->kind &&
+					strcmp(current_list_job.id_text, job->id_text) == 0 &&
+					strcmp(current_list_job.text, job->text) == 0;
+		if (have_current_list && !same && lv_screen_active() == list_screen && list_history_len < LIST_HISTORY_DEPTH) {
+			list_history[list_history_len++] = current_list_job;
+		} else if (lv_screen_active() != list_screen) {
+			list_history_len = 0;
+		}
+		current_list_job = *job;
+		have_current_list = true;
+		page_more = false;
+		page_loading = false;
+	}
+
+	start_worker();
+	if (job->kind != JOB_PLAY) {
+		busy_show(waiting_text);
+	}
+	submit(job);
+}
+
+static void maybe_load_more(void) {
+	if (page_loading || !page_more) {
+		return;
+	}
+	if (lv_screen_active() != list_screen || !have_current_list || !job_is_list(current_list_job.kind) ||
+		!job_pages(current_list_job.kind)) {
+		return;
+	}
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	if (lv_obj_get_scroll_bottom(list_container) > lv_obj_get_height(list_container)) {
+		return;
+	}
+	page_loading = true;
+	job_t job = current_list_job;
+	job.offset = result_count;
+	start_worker();
+	submit(&job);
+}
+
+// ---------------------------------------------------------------------------
+// taps
+// ---------------------------------------------------------------------------
+
+static void row_clicked_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	if (index < 0 || index >= result_count) {
+		return;
+	}
+
+	job_t job = {0};
+
+	switch (list_kind) {
+	case JOB_ARTISTS:
+		job.kind = JOB_ARTIST_ALBUMS;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", result_artists[index].id);
+		snprintf(job.text, sizeof(job.text), "%s", result_artists[index].name);
+		run(&job, "loading");
+		return;
+
+	case JOB_ARTIST_ALBUMS:
+	case JOB_NEWEST:
+		job.kind = JOB_ALBUM_TRACKS;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", result_albums[index].id);
+		snprintf(job.text, sizeof(job.text), "%s", result_albums[index].title);
+		run(&job, "loading");
+		return;
+
+	case JOB_PLAYLISTS:
+		job.kind = JOB_PLAYLIST_TRACKS;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", result_playlists[index].id);
+		snprintf(job.text, sizeof(job.text), "%s", result_playlists[index].name);
+		run(&job, "loading");
+		return;
+
+	case JOB_ALBUM_TRACKS:
+	case JOB_PLAYLIST_TRACKS:
+	case JOB_RANDOM:
+		job.kind = JOB_PLAY;
+		job.index = index;
+		run(&job, NULL);
+		return;
+
+	default:
+		return;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// sign in
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *server_field;
+static lv_obj_t *user_field;
+static lv_obj_t *password_field;
+static lv_obj_t *password_eye_icon;
+static keyboard_t *login_keyboard;
+
+static void password_eye_refresh(void) {
+	bool hidden = lv_textarea_get_password_mode(password_field);
+	lv_image_set_src(password_eye_icon, hidden ? &icon_eye : &icon_eye_off);
+	keyboard_refresh_password(password_field);
+}
+
+static void password_eye_cb(lv_event_t *e) {
+	(void)e;
+	lv_textarea_set_password_mode(password_field, !lv_textarea_get_password_mode(password_field));
+	password_eye_refresh();
+}
+
+static void focus_field(lv_obj_t *field) {
+	lv_obj_t *fields[] = {server_field, user_field, password_field};
+	for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+		if (fields[i] == field) {
+			lv_obj_add_state(fields[i], LV_STATE_FOCUSED);
+			keyboard_show_caret(fields[i], true);
+		} else {
+			lv_obj_remove_state(fields[i], LV_STATE_FOCUSED);
+			keyboard_show_caret(fields[i], false);
+		}
+	}
+	keyboard_set_field(login_keyboard, field);
+}
+
+static void field_focus_cb(lv_event_t *e) { focus_field(lv_event_get_target(e)); }
+
+static void login_accept_cb(lv_event_t *e) {
+	(void)e;
+	const char *server = lv_textarea_get_text(server_field);
+	const char *user = lv_textarea_get_text(user_field);
+	const char *password = lv_textarea_get_text(password_field);
+	if (!server || !*server || !user || !*user || !password || !*password) {
+		gui_notify_popup("A server, a user and a password are required.");
+		return;
+	}
+
+	job_t job = {0};
+	job.kind = JOB_LOGIN;
+	snprintf(job.url, sizeof(job.url), "%s", server);
+	snprintf(job.text, sizeof(job.text), "%s", user);
+	snprintf(job.text2, sizeof(job.text2), "%s", password);
+	run(&job, "loading");
+
+	lv_textarea_set_text(password_field, "");
+}
+
+static lv_obj_t *make_field(lv_obj_t *parent, gui_config_t *cfg, const char *placeholder, int y) {
+	lv_obj_t *field = lv_textarea_create(parent);
+	lv_textarea_set_one_line(field, true);
+	lv_textarea_set_placeholder_text(field, tr(placeholder));
+	lv_obj_set_size(field, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_scrollbar_mode(field, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_align(field, LV_ALIGN_TOP_LEFT, cfg->padding, y);
+	lv_obj_add_style(field, &theme_style_card, 0);
+	theme_card_shape(field, 12);
+
+	lv_obj_set_style_shadow_width(field, 0, 0);
+	lv_obj_set_style_pad_all(field, 14, 0);
+	lv_obj_set_style_text_font(field, &font_ui_24, 0);
+	keyboard_style_caret(field);
+	lv_obj_add_event_cb(field, field_focus_cb, LV_EVENT_CLICKED, NULL);
+	return field;
+}
+
+static void build_login_page(gui_config_t *cfg) {
+	login_screen = lv_obj_create(NULL);
+	lv_obj_add_style(login_screen, &theme_style_screen, 0);
+
+	settingsrow_title(login_screen, cfg, "sign_in_to_subsonic");
+	int top = settingsrow_content_top(cfg);
+
+	server_field = make_field(login_screen, cfg, "server_address", top);
+	user_field = make_field(login_screen, cfg, "username", top + 78);
+	password_field = make_field(login_screen, cfg, "password", top + 156);
+
+	keyboard_style_password(password_field, 0);
+	lv_obj_set_style_pad_right(password_field, 60, 0);
+
+	lv_obj_t *eye = lv_btn_create(login_screen);
+	lv_obj_set_size(eye, 56, 56);
+	lv_obj_align(eye, LV_ALIGN_TOP_RIGHT, -cfg->padding - 4, top + 156 + 3);
+	lv_obj_set_style_bg_opa(eye, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(eye, 0, 0);
+	lv_obj_set_style_border_width(eye, 0, 0);
+	lv_obj_add_event_cb(eye, password_eye_cb, LV_EVENT_CLICKED, NULL);
+
+	password_eye_icon = lv_image_create(eye);
+	lv_obj_add_style(password_eye_icon, &theme_style_icon, 0);
+	lv_obj_center(password_eye_icon);
+	password_eye_refresh();
+
+	lv_obj_t *note = lv_label_create(login_screen);
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(note, cfg->screen_width - 2 * cfg->padding);
+	lv_obj_align(note, LV_ALIGN_TOP_LEFT, cfg->padding, top + 234);
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_18, 0);
+	lv_label_set_text(note, tr("subsonic_login_note"));
+
+	login_keyboard = keyboard_create(login_screen, cfg->screen_width, 316, server_field, NULL, "ok", login_accept_cb,
+									 NULL);
+	switcher_attach_back_gesture(login_screen);
+}
+
+static void open_login_cb(lv_event_t *e) {
+	(void)e;
+	if (subsonic_configured()) {
+		lv_textarea_set_text(server_field, subsonic_server());
+	} else {
+		lv_textarea_set_text(server_field, "");
+	}
+	if (subsonic_user()[0]) {
+		lv_textarea_set_text(user_field, subsonic_user());
+	} else {
+		lv_textarea_set_text(user_field, "");
+	}
+	lv_textarea_set_text(password_field, "");
+	lv_textarea_set_password_mode(password_field, true);
+	password_eye_refresh();
+	keyboard_reset(login_keyboard);
+	focus_field(server_field);
+	switch_screen(login_screen);
+}
+
+// ---------------------------------------------------------------------------
+// the main page
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *home_container;
+static lv_obj_t *settings_btn;
+
+static void update_corner_buttons(void) {
+	if (!settings_btn) {
+		return;
+	}
+	lv_obj_set_hidden(settings_btn, !subsonic_logged_in());
+}
+
+static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
+	lv_obj_t *button = lv_btn_create(subsonic_screen);
+	lv_obj_set_size(button, 56, 56);
+	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(button, 0, 0);
+	lv_obj_set_style_shadow_width(button, 0, 0);
+	lv_obj_set_style_pad_all(button, 0, 0);
+	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * (56 + 6), cfg->padding + cfg->top_bar_height);
+
+	lv_obj_t *icon = lv_image_create(button);
+	lv_image_set_src(icon, glyph);
+	lv_obj_add_style(icon, &theme_style_icon, 0);
+	lv_obj_center(icon);
+
+	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
+	return button;
+}
+
+static void open_settings_cb(lv_event_t *e) {
+	(void)e;
+	switch_screen(settings_screen);
+}
+
+static void do_logout(void *user) {
+	(void)user;
+	subsonic_logout();
+	subsoniccache_clear();
+	rebuild_home();
+	toast_success("signed_out");
+}
+
+static void logout_cb(lv_event_t *e) {
+	(void)e;
+	char message[160];
+	snprintf(message, sizeof(message), tr("sign_out_subsonic_note"));
+	confirm_show("sign_out", message, "leave", do_logout, NULL);
+}
+
+static void build_settings_page(gui_config_t *cfg) {
+	settings_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "subsonic");
+
+	lv_obj_t *account = lv_label_create(container);
+	lv_obj_set_width(account, lv_pct(100));
+	lv_label_set_long_mode(account, LV_LABEL_LONG_WRAP);
+	lv_obj_add_style(account, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(account, &font_ui_20, 0);
+	lv_label_set_text(account, subsonic_user()[0] ? subsonic_user() : tr("not_signed_in"));
+
+	settingsrow_action(container, "leave", logout_cb, NULL);
+	switcher_attach_back_gesture(settings_screen);
+}
+
+static void simple_job_cb(lv_event_t *e) {
+	job_t job = {0};
+	job.kind = (job_kind_t)(intptr_t)lv_event_get_user_data(e);
+	run(&job, "loading");
+}
+
+static void open_wifi_settings_cb(lv_event_t *e) {
+	(void)e;
+	switch_screen(wifisettings_screen);
+}
+
+static bool wifi_is_connected(void) {
+#ifdef HOST_BUILD
+	return true;
+#else
+	wifi_status_t status;
+	wifi_get_status(&status);
+	return status.state == WIFI_STATE_CONNECTED && status.ip[0] != '\0';
+#endif
+}
+
+static void rebuild_home(void) {
+	lv_obj_clean(home_container);
+
+	if (!wifi_is_connected()) {
+		update_corner_buttons();
+		lv_obj_t *note = lv_label_create(home_container);
+		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+		lv_obj_set_width(note, lv_pct(100));
+		lv_obj_add_style(note, &theme_style_text, 0);
+		lv_obj_set_style_text_font(note, &font_ui_22, 0);
+		lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_style_pad_hor(note, 4, 0);
+		lv_obj_set_style_pad_top(note, 14, 0);
+		lv_label_set_text(note, tr("enable_wi_fi_first"));
+		lv_obj_t *row = settingsrow_add(home_container, "wi_fi_settings", NULL, open_wifi_settings_cb, NULL);
+		lv_obj_set_style_margin_top(row, 16, 0);
+		return;
+	}
+
+	if (!subsonic_logged_in()) {
+		update_corner_buttons();
+		settingsrow_add(home_container, "sign_in", NULL, open_login_cb, NULL);
+		return;
+	}
+
+	settingsrow_add(home_container, "artists", NULL, simple_job_cb, (void *)(intptr_t)JOB_ARTISTS);
+	settingsrow_add(home_container, "recently_added", NULL, simple_job_cb, (void *)(intptr_t)JOB_NEWEST);
+	settingsrow_add(home_container, "playlists", NULL, simple_job_cb, (void *)(intptr_t)JOB_PLAYLISTS);
+	settingsrow_add(home_container, "random_songs", NULL, simple_job_cb, (void *)(intptr_t)JOB_RANDOM);
+
+	update_corner_buttons();
+}
+
+static void home_loaded_cb(lv_event_t *e) {
+	(void)e;
+	subsoniccache_set_root(storage_sd_root());
+	qobuzart_set_root(storage_sd_root());
+	rebuild_home();
+}
+
+bool subsonicpage_open_album(const char *album_id, const char *title) {
+	if (!album_id || !album_id[0] || !subsonic_logged_in()) {
+		return false;
+	}
+	job_t job = {0};
+	job.kind = JOB_ALBUM_TRACKS;
+	snprintf(job.id_text, sizeof(job.id_text), "%s", album_id);
+	snprintf(job.text, sizeof(job.text), "%s", title && title[0] ? title : tr("subsonic"));
+	run(&job, "loading");
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+
+static void build_list_page(gui_config_t *cfg) {
+	list_screen = lv_obj_create(NULL);
+	lv_obj_add_event_cb(list_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(list_screen, list_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	list_container = settingsrow_page(list_screen, cfg, "subsonic");
+	list_title = settingsrow_page_title(list_screen);
+
+	list_empty = lv_label_create(list_screen);
+	lv_label_set_text(list_empty, tr("no_results"));
+	lv_obj_set_style_text_align(list_empty, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_add_style(list_empty, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(list_empty, &font_ui_24, 0);
+	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, settingsrow_content_top(cfg) + 100);
+	lv_obj_set_hidden(list_empty, true);
+
+	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
+	switcher_attach_back_gesture(list_screen);
+	switcher_set_back_guard(list_screen, list_back_guard);
+	switcher_set_back_guard_peek(list_screen, list_back_has_step);
+	player_sheet_attach_drag(list_screen, true);
+	player_sheet_attach_drag(list_container, true);
+}
+
+void subsonicpage_init(gui_config_t *cfg) {
+	for (int i = 0; i < QOBUZART_SLOTS; i++) {
+		slot_owner[i] = -1;
+	}
+
+	subsonic_screen = lv_obj_create(NULL);
+	home_container = settingsrow_page(subsonic_screen, cfg, "subsonic");
+
+	settingsrow_title_corner_slots(settingsrow_page_title(subsonic_screen), cfg, 1);
+	settings_btn = corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
+
+	build_list_page(cfg);
+	build_settings_page(cfg);
+	build_login_page(cfg);
+	build_busy_layer();
+
+	subsoniccache_set_slow_start_cb(on_slow_start);
+	device_state_add_prepare_cb(subsonic_prepare_track);
+
+	lv_timer_create(queue_watch_cb, 1000, NULL);
+	art_timer = lv_timer_create(art_poll_cb, 120, NULL);
+	lv_timer_pause(art_timer);
+	art_drop_timer = lv_timer_create(art_drop_cb, ART_DROP_DELAY_MS, NULL);
+	lv_timer_pause(art_drop_timer);
+
+	qobuzart_set_root(storage_sd_root());
+	subsoniccache_set_root(storage_sd_root());
+	rebuild_home();
+
+	lv_obj_add_event_cb(subsonic_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	switcher_attach_back_gesture(subsonic_screen);
+	player_sheet_attach_drag(subsonic_screen, true);
+	player_sheet_attach_drag(home_container, true);
+}

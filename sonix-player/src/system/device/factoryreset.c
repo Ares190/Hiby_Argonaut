@@ -13,6 +13,7 @@
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/tidalcache.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/device/sysserver.h"
 #include "src/system/device/system.h"
@@ -176,6 +177,7 @@ void factoryreset_run(void) {
 	qobuzcache_clear_on_exit();
 	tidalcache_clear_on_exit();
 	podcastcache_clear_on_exit();
+	subsoniccache_clear_on_exit();
 	dlna_clear_on_exit();
 
 	// Push the time into the RTC as on every other exit path, otherwise the
