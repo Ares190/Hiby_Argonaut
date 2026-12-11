@@ -1,0 +1,164 @@
+#ifndef SUBSONIC_H
+#define SUBSONIC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+// Subsonic-compatible servers: Navidrome, Airsonic, Gonic, Ampache's gateway,
+// and anything else that speaks the Subsonic API. Everything here is the plain
+// API, so the same client works against all of them.
+//
+// Authentication is the token form of the protocol, not the password form:
+//
+//     u=<user>&s=<salt>&t=MD5(password + salt)
+//
+// The salt is random and generated once when the account is set up. The token
+// is as good as the password for this server, so it is worth no more than it on
+// disk -- but the password itself is never stored: a stolen R1 gives away
+// access to the account and not the password, which is the same one people
+// reuse elsewhere. When the password changes on the server the token stops
+// working and the login page asks for it again.
+//
+// Every function that talks to the network blocks. Call them from a worker
+// thread, never from the GUI thread -- the same rule as http.h and qobuz.h.
+
+// Where the account lives and what was last said to it.
+#define SUBSONIC_SERVER_MAX 256
+#define SUBSONIC_USER_MAX 128
+#define SUBSONIC_ID_MAX 64
+#define SUBSONIC_TEXT_MAX 200
+#define SUBSONIC_NAME_MAX 128
+#define SUBSONIC_URL_MAX 1024
+
+// What the lists show. Ids are opaque strings in Subsonic (Navidrome uses
+// hashes), so they are kept as text everywhere.
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	char title[SUBSONIC_TEXT_MAX];
+	char artist[SUBSONIC_NAME_MAX];
+	char album[SUBSONIC_TEXT_MAX];
+	char album_id[SUBSONIC_ID_MAX];
+	char cover_id[SUBSONIC_ID_MAX];
+	int duration; // seconds
+	int track;
+	int disc;
+	int year;
+	int bitrate; // kbps, 0 when the server did not say
+	long long size;
+	char suffix[8]; // flac, mp3, ... as reported by the server
+} subsonic_song_t;
+
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	char title[SUBSONIC_TEXT_MAX];
+	char artist[SUBSONIC_NAME_MAX];
+	char artist_id[SUBSONIC_ID_MAX];
+	char cover_id[SUBSONIC_ID_MAX];
+	int year;
+	int song_count;
+	int duration;
+} subsonic_album_t;
+
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	char name[SUBSONIC_TEXT_MAX];
+	char cover_id[SUBSONIC_ID_MAX];
+	int album_count;
+} subsonic_artist_t;
+
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	char name[SUBSONIC_TEXT_MAX];
+	char comment[SUBSONIC_TEXT_MAX];
+	char cover_id[SUBSONIC_ID_MAX];
+	int song_count;
+	int duration;
+} subsonic_playlist_t;
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+// Reads the saved server, user, salt and token. Once at startup, after
+// config_init().
+void subsonic_init(void);
+
+// A server address has been saved.
+bool subsonic_configured(void);
+
+// A server address and a token are both present. Says nothing about whether
+// the token still works -- only a request can answer that.
+bool subsonic_logged_in(void);
+
+const char *subsonic_server(void);
+const char *subsonic_user(void);
+
+// Why the last call failed, already fit to display. Empty on success. Per
+// thread, like http_last_error().
+const char *subsonic_last_error(void);
+
+// Normalises what the user typed into the address the requests are built from:
+// trims spaces, adds https:// when no scheme was given, and drops a trailing
+// slash or "/rest". Exposed for the login page's own preview and tests.
+void subsonic_normalise_url(const char *in, char *out, size_t size);
+
+// Checks the credentials against ping.view without saving anything. Useful
+// for the "Test connection" button. Blocks.
+bool subsonic_test(const char *url, const char *user, const char *password);
+
+// Checks the stored token against ping.view. Blocks.
+bool subsonic_verify(void);
+
+// Signs in, and on success saves the address, user, salt and token. The
+// password itself is only used to compute the token and is never written.
+// Blocks.
+bool subsonic_login(const char *url, const char *user, const char *password);
+
+// Forgets the token and salt, keeping the address and user so the login page
+// opens with them filled in.
+void subsonic_logout(void);
+
+// ---------------------------------------------------------------------------
+// Browsing. All return how many items they wrote, or -1 on error
+// (subsonic_last_error() says what happened). All block.
+//
+// The API's own paging is used where it exists; getArtists has none, so the
+// whole index is read and the requested slice cut out of it.
+// ---------------------------------------------------------------------------
+
+int subsonic_get_artists(int offset, subsonic_artist_t *out, int max);
+int subsonic_get_artist_albums(const char *artist_id, int offset, subsonic_album_t *out, int max);
+
+// The album and its songs in one request. `album_out` may be NULL when only
+// the songs are wanted.
+int subsonic_get_album(const char *album_id, subsonic_album_t *album_out, subsonic_song_t *out, int offset, int max);
+
+// The server's own ordering: newest first is what the "Recently added" row
+// shows.
+int subsonic_get_newest_albums(int offset, subsonic_album_t *out, int max);
+
+int subsonic_get_playlists(subsonic_playlist_t *out, int max);
+int subsonic_get_playlist_songs(const char *playlist_id, subsonic_song_t *out, int offset, int max);
+
+int subsonic_get_random_songs(subsonic_song_t *out, int max);
+
+int subsonic_search_songs(const char *query, int offset, subsonic_song_t *out, int max);
+
+// ---------------------------------------------------------------------------
+// Addresses for the player and for images
+// ---------------------------------------------------------------------------
+
+// The URL of a song's audio, for streaming. `format=raw` asks the server for
+// the file as it is: no transcoding, so a FLAC stays a FLAC. The URL carries
+// the token, because stream.view needs the same authentication as everything
+// else.
+bool subsonic_stream_url(const subsonic_song_t *song, char *out, size_t size);
+
+// The URL of the original file, for keeping on the card.
+bool subsonic_download_url(const subsonic_song_t *song, char *out, size_t size);
+
+// The URL of an item's cover art. `pixels` is the requested square in pixels,
+// or 0 for the server's default.
+bool subsonic_cover_url(const char *cover_id, int pixels, char *out, size_t size);
+
+#endif /* SUBSONIC_H */

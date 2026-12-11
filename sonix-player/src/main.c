@@ -42,6 +42,7 @@
 #include "src/system/audio/headset.h"
 #include "src/system/input/keymap.h"
 #include "src/system/streaming/qobuz.h"
+#include "src/system/streaming/subsonic.h"
 #include "src/system/streaming/tidal.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/gearboy/gbdb.h"
@@ -1961,6 +1962,7 @@ int main(int argc, char **argv) {
 	streamkeys_init();
 	qobuz_init();
 	tidal_init();
+	subsonic_init();
 	lastfm_init();
 	listenbrainz_init();
 

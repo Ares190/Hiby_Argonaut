@@ -130,6 +130,11 @@ void zero_icon(const zero_ink_t *ink,int i,int x,int y,uint32_t color) {
  case 47: /* series */
   LINE(0,4,32,4);LINE(0,4,0,32);LINE(0,32,32,32);LINE(32,32,32,4);
   LINE(7,11,39,11);LINE(39,11,39,39);LINE(39,39,7,39);LINE(7,39,7,11);break;
+ case 48: /* Subsonic: self-hosted server rack */
+  LINE(1,4,39,4);LINE(1,4,1,18);LINE(1,18,39,18);LINE(39,18,39,4);
+  LINE(1,24,39,24);LINE(1,24,1,38);LINE(1,38,39,38);LINE(39,38,39,24);
+  ink->dot(ink->ctx,x+7,y+8,5,color);ink->dot(ink->ctx,x+7,y+28,5,color);
+  LINE(23,8,30,8);LINE(23,13,27,13);LINE(23,28,30,28);LINE(23,33,27,33);break;
 
 
  }
@@ -154,6 +159,7 @@ int zero_menu_mode(const char *tag) {
   {"music_genres",20},{"music_year",21},{"favourites",22},{"music_most_played",23},{"playlists",24},{"music_browse",25},
   {"wi_fi",32},{"bluetooth",2},{"airplay",33},{"transfer",34},{"sonixlink",35},{"dlna",36},
   {"tidal",37},{"qobuz",38},{"radio",39},{"podcasts",40},
+  {"subsonic",48},
   {"dac",41},{"gearboy",42},{"flappy_bird",43},{"metronome",44},{"books",45},{"file_explorer",25},
   {"audiobook_library",45},{"audiobook_series",47},{"audiobook_authors",18},{"audiobook_continue",46}
  };
