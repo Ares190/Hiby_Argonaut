@@ -20,9 +20,9 @@
 
 typedef struct {
 	subsonic_song_t song;
-	char folder[768]; // artist/album, the cover lives here
+	char folder[1024]; // artist/album, the cover lives here
 	char path[1024];
-	char part[1056];
+	char part[1088];
 	char cover_url[SUBSONIC_URL_MAX];
 } job_t;
 
@@ -154,7 +154,7 @@ static void fetch_cover(const char *folder, const char *url) {
 	if (!url || !url[0]) {
 		return;
 	}
-	char jpg[820], png[820];
+	char jpg[1088], png[1088];
 	snprintf(jpg, sizeof(jpg), "%s/cover.jpg", folder);
 	snprintf(png, sizeof(png), "%s/cover.png", folder);
 	struct stat st;

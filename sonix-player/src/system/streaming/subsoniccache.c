@@ -168,7 +168,7 @@ bool subsoniccache_find(subsonic_key_t key, char *out, size_t size) {
 		return false;
 	}
 
-	char found[512];
+	char found[640];
 	found[0] = '\0';
 	struct dirent *e;
 	while ((e = readdir(d)) != NULL) {

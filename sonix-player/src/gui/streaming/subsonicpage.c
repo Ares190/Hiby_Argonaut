@@ -664,16 +664,6 @@ static bool subsonic_prepare_track(const char *path) {
 	return false;
 }
 
-static void cover_ready_async(void *user) {
-	char *path = user;
-	device_state_t state;
-	device_state_get(&state);
-	if (path && strcmp(path, state.current_file) == 0) {
-		player_refresh_now_playing();
-	}
-	free(path);
-}
-
 static void play_started_async(void *user) {
 	(void)user;
 	player_refresh_now_playing();
