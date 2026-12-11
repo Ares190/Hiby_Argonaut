@@ -19,9 +19,9 @@ FLAGS = ["cc", "-c", "-O0", "-w", "-std=gnu11", "-DGB_CORE=1",
 SOURCES = sorted((PLAYER / "lvgl/src").rglob("*.c"))
 LVGL_SOURCE_COUNT = len(SOURCES)
 SOURCES += [PLAYER / p for p in [
-    "src/gui/zero/widgets.c", "src/gui/zero/home_menu.c", "src/gui/zero/home_settings.c", "src/gui/zero/dotfont.c", "src/gui/zero/weather.c", "src/gui/zero/weather_data.c", "src/system/core/json.c", "src/system/library/lyrics.c", "src/gui/zero/design.c", "src/gui/zero/sport.c", "src/gui/zero/flow.c", "src/gui/zero/splash.c",
+    "src/gui/zero/widgets.c", "src/gui/zero/home_menu.c", "src/gui/zero/home_settings.c", "src/gui/zero/dotfont.c", "src/gui/zero/weather.c", "src/gui/zero/weather_data.c", "src/system/core/json.c", "src/system/library/lyrics.c", "src/gui/zero/design.c", "src/gui/zero/sport.c", "src/gui/zero/flow.c", "src/gui/zero/tape.c", "src/gui/zero/splash.c",
     "src/gui/library/music.c", "src/gui/shell/gridpage.c", "src/gui/shell/theme.c",
-    "src/gui/shell/settingsrow.c", "src/gui/shell/icons.c", "src/gui/shell/tabbar.c", "src/gui/shell/confirm.c",
+    "src/gui/shell/settingsrow.c", "src/gui/shell/icons.c", "src/gui/shell/tabbar.c", "src/gui/shell/confirm.c", "src/gui/shell/popover.c",
     "src/gui/wireless/wireless.c", "src/gui/shell/morepage.c", "src/gui/streaming/streaming.c",
     "src/gui/settings/appearance.c",
     "preview/zero-check/check.c",

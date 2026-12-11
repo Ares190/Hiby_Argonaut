@@ -33,6 +33,15 @@ void player_lyrics_reload(const char *path);
 // until the next UI event; callers must copy visible text, never retain it.
 const lyrics_t *player_lyrics_snapshot(bool *loaded, unsigned *revision);
 
+// The same LRCLIB search the player's lyrics page offers, for a context menu
+// entry: the Wi-Fi prompt, the worker thread and the list of results unchanged.
+// From FLOW, the words tab is brought up so the saved lyrics land in it.
+void player_lyrics_search_online(void);
+
+// The player's own "Download the lyrics?" question, for a view that reaches
+// the lyrics page by a swipe and finds none.
+void player_lyrics_offer_download(void);
+
 // The "4/12" under the progress bar: the place in the queue as the screen shows
 // it (the deal's order under shuffle) and the length. False, with both zero,
 // where the screen shows nothing -- one track, a book, DLNA, a stream.
@@ -61,6 +70,7 @@ typedef enum {
 	PLAYER_LAYOUT_FLOW = 2,
 	PLAYER_LAYOUT_STUDIO = PLAYER_LAYOUT_FLOW,
 	PLAYER_LAYOUT_SPORT = 3,
+	PLAYER_LAYOUT_TAPE = 4,
 } player_layout_t;
 
 player_layout_t player_layout_get(void);

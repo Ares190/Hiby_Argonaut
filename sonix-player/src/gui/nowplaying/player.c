@@ -1,5 +1,6 @@
 #include "src/gui/zero/flow.h"
 #include "src/gui/zero/sport.h"
+#include "src/gui/zero/tape.h"
 #include "player.h"
 #include "src/gui/zero/widgets.h"
 #include "src/gui/zero/design.h"
@@ -2064,10 +2065,11 @@ static void lyrics_fetched(void *user) {
 	switch (job->result) {
 	case LRCLIB_OK: {
 		// The list is for the track it was asked about, over the player it was
-		// asked from; with either gone it is no longer wanted.
+		// asked from; with either gone it is no longer wanted. FLOW asks from a
+		// screen of its own, so its page counts as the player here.
 		device_state_t state;
 		device_state_get(&state);
-		if (sheet_open && strcmp(state.current_file, job->path) == 0) {
+		if ((sheet_open || flow_is_visible() || tape_is_visible()) && strcmp(state.current_file, job->path) == 0) {
 			lyricsearch_open(job->path, job->records, job->count);
 			job->records = NULL;
 		}
@@ -2101,6 +2103,7 @@ static void *lyrics_fetch_worker(void *arg) {
 }
 
 static void lyrics_search_run(void);
+static void lyrics_offer_download(void);
 
 // ---------------------------------------------------------------------------
 // Wi-Fi switched on for a search
@@ -2190,6 +2193,25 @@ static void lyrics_search_start(void) {
 		return;
 	}
 	lyrics_search_run();
+}
+
+// The question the player asks before looking a track up: "Download the
+// lyrics?". Exposed for the other full-screen views, which reach the same
+// point by a swipe over their own artwork.
+void player_lyrics_offer_download(void) {
+	lyrics_offer_download();
+}
+
+// The context menu's "Search lyrics online": the search above, reached from a
+// menu instead of a swipe. From FLOW the words tab comes up first, so the track
+// the menu belonged to shows the lyrics that come back.
+void player_lyrics_search_online(void) {
+	if (flow_is_visible()) {
+		flow_lyrics_show();
+	} else if (tape_is_visible()) {
+		tape_lyrics_show();
+	}
+	lyrics_search_start();
 }
 
 static void lyrics_search_run(void) {
@@ -4902,6 +4924,11 @@ void player_set_statusbar_always(bool on) {
 
 void player_sheet_open(bool animate) {
  if(layout_choice==PLAYER_LAYOUT_FLOW && !btreceiver_is_active()){player_sheet_close(false);flow_open();return;}
+ if (layout_choice == PLAYER_LAYOUT_TAPE && !btreceiver_is_active()) {
+  player_sheet_close(false);
+  tape_open();
+  return;
+ }
 	if (layout_choice == PLAYER_LAYOUT_SPORT && !btreceiver_is_active()) {
 		player_sheet_close(false);
 		sport_open();
@@ -5030,7 +5057,8 @@ static void sheet_drag_cb(lv_event_t *e) {
 
 		drag_committed = false;
 
-		if (opening && layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW) {
+		if (opening && layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW &&
+			layout_choice != PLAYER_LAYOUT_TAPE) {
 			// It has to be on screen to be dragged, even if only by a pixel.
 			lv_obj_set_hidden(player_screen, false);
 			lv_obj_move_background(player_screen);
@@ -5068,7 +5096,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 			drag_committed = true;
 		}
 
-		if (!opening || (layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW))
+		if (!opening || (layout_choice != PLAYER_LAYOUT_SPORT && layout_choice != PLAYER_LAYOUT_FLOW && layout_choice != PLAYER_LAYOUT_TAPE))
 			sheet_move_to(drag_origin_x + dx, false);
 		return;
 	}
@@ -5169,6 +5197,7 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 void player_init(gui_config_t *cfg) {
 	sport_init(cfg);
  flow_init(cfg);
+	tape_init(cfg);
 	// The artwork decodes on the shared worker; make sure it exists before
 	// the first track can be started. Safe to call more than once.
 	coverloader_start();
@@ -5784,8 +5813,9 @@ void player_init(gui_config_t *cfg) {
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
 	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
 					: (saved == (int)PLAYER_LAYOUT_SPORT) ? PLAYER_LAYOUT_SPORT
-					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
-																: PLAYER_LAYOUT_STANDARD;
+					: (saved == (int)PLAYER_LAYOUT_STUDIO) ? PLAYER_LAYOUT_STUDIO
+					: (saved == (int)PLAYER_LAYOUT_TAPE)	? PLAYER_LAYOUT_TAPE
+															: PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first
 	layout_studio_now = false;

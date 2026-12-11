@@ -21,6 +21,10 @@ void trackmenu_open(lv_obj_t *anchor);
 // are the queue.
 void trackmenu_open_queue(void);
 
+// The playback arrangement chooser (Standard/Waveform/FLOW/Sport/TAPE), for a
+// menu entry: a second popover with a tick on the current one.
+void trackmenu_playback_mode(lv_obj_t *anchor);
+
 // Opens the details page for a specific file (from a library list's menu).
 void trackmenu_details_open(const char *path);
 

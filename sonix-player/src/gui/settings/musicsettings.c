@@ -1459,6 +1459,7 @@ static lv_obj_t *layout_standard_pill;
 static lv_obj_t *layout_alternative_pill;
 static lv_obj_t *layout_studio_pill;
 static lv_obj_t *layout_sport_pill;
+static lv_obj_t *layout_tape_pill;
 
 static void layout_refresh(void) {
 	if (!layout_standard_pill) {
@@ -1469,6 +1470,7 @@ static void layout_refresh(void) {
 	settingsrow_pill_active(layout_alternative_pill, chosen == PLAYER_LAYOUT_ALTERNATIVE);
 	settingsrow_pill_active(layout_studio_pill, chosen == PLAYER_LAYOUT_STUDIO);
 	settingsrow_pill_active(layout_sport_pill, chosen == PLAYER_LAYOUT_SPORT);
+	settingsrow_pill_active(layout_tape_pill, chosen == PLAYER_LAYOUT_TAPE);
 }
 
 static void layout_pick_cb(lv_event_t *e) {
@@ -1591,6 +1593,7 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 		settingsrow_pill_text(layout_pills, "FLOW", PLAYER_LAYOUT_FLOW, layout_pick_cb);
 
 	layout_sport_pill = settingsrow_pill(layout_pills, "zero_sport", PLAYER_LAYOUT_SPORT, layout_pick_cb);
+	layout_tape_pill = settingsrow_pill_text(layout_pills, "TAPE", PLAYER_LAYOUT_TAPE, layout_pick_cb);
 	layout_refresh();
 	theme_register_refresh(layout_refresh);
 
