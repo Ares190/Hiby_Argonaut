@@ -184,6 +184,18 @@ int subsonic_get_album_artists(int offset, subsonic_artist_t *out, int max);
 // requests to walk.
 int subsonic_get_years(subsonic_year_t *out, int max);
 
+// The orderings the server can put its album list in. Subsonic has no way to
+// ask for "these albums, only the other way round": each of these is its own
+// request and its own order, and the server says which it has.
+typedef enum {
+	SUBSONIC_ALBUMS_NAME,	 // alphabeticalByName
+	SUBSONIC_ALBUMS_NEWEST,	 // newest
+	SUBSONIC_ALBUMS_FREQUENT, // frequent: most played, the server's own count
+	SUBSONIC_ALBUMS_RANDOM,	 // random
+} subsonic_album_order_t;
+
+int subsonic_get_albums_ordered(subsonic_album_order_t order, int offset, subsonic_album_t *out, int max);
+
 // The albums of one year, and the ones played the most ("frequent", the
 // server's own count of plays rather than the device's).
 int subsonic_get_albums_by_year(int year, int offset, subsonic_album_t *out, int max);

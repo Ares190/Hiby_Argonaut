@@ -209,7 +209,44 @@ static void show_text_page(const char *title, const char *text);
 static lv_obj_t *new_playlist_screen;
 static void open_new_playlist_cb(lv_event_t *e);
 static void list_tabs_update(void);
+static void run(const job_t *job, const char *waiting_text);
+
 static lv_obj_t *list_play_btn;
+static lv_obj_t *list_sort_btn;
+
+// Which of the server's orderings the album list is running in. Only the
+// album list has a button for this: every other list comes back in the one
+// order the server keeps it in, and there is no asking for another.
+static subsonic_album_order_t albums_order = SUBSONIC_ALBUMS_NAME;
+
+static void albums_order_picked(void *user) {
+	subsonic_album_order_t want = (subsonic_album_order_t)(intptr_t)user;
+	if (want == albums_order) {
+		return;
+	}
+	albums_order = want;
+	job_t job = {0};
+	job.kind = JOB_ALBUMS;
+	run(&job, "loading");
+}
+
+static void list_sort_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	if (list_kind != JOB_ALBUMS) {
+		return;
+	}
+	// The four orders the server knows how to give its album list in, with the
+	// one it is running in ticked.
+	static const char *const label[4] = {"medialist_sort_name_az", "medialist_sort_added_new",
+										 "medialist_sort_plays_most", "medialist_sort_random"};
+	popover_item_t items[4];
+	for (int i = 0; i < 4; i++) {
+		items[i] = (popover_item_t){label[i], albums_order_picked, (void *)(intptr_t)i, i == (int)albums_order};
+	}
+	popover_show(lv_event_get_current_target(e), items, 4);
+}
 static gui_config_t *list_cfg;
 
 // "1 albums" is the kind of detail that makes a page look machine-made, so the
@@ -875,7 +912,12 @@ static void fill_list(int from) {
 	list_tabs_update();
 	// The play button is for the lists whose rows are the tracks it would
 	// deal: an album list has to ask the server for each record's first.
-	lv_obj_set_hidden(list_play_btn, !song_list_kind(result_kind) || playlist_pick_mode);
+	bool want_play = song_list_kind(result_kind) && !playlist_pick_mode;
+	// The order button is for the list the server has more than one order
+	// for: its albums. Everything else comes back the way the server keeps it.
+	bool want_sort = result_kind == JOB_ALBUMS;
+	lv_obj_set_hidden(list_play_btn, !want_play);
+	lv_obj_set_hidden(list_sort_btn, !want_sort);
 
 	for (int i = from; i < result_count; i++) {
 		char detail[400];
@@ -973,7 +1015,7 @@ static void fill_list(int from) {
 	// The heading was measured for "Subsonic" and the corner of a home page;
 	// this list has its own name and its own buttons, and a heading that ends
 	// in an ellipsis tells the reader nothing.
-	int slots = (list_play_btn && !lv_obj_is_hidden(list_play_btn)) ? 2 : 1;
+	int slots = 1 + (want_play ? 1 : 0) + (want_sort ? 1 : 0);
 	settingsrow_title_corner_slots(list_title, list_cfg, slots);
 }
 
@@ -1565,7 +1607,7 @@ static void *worker_main(void *arg) {
 			break;
 
 		case JOB_ALBUMS:
-			n = subsonic_get_albums(off, result_albums + off, want);
+			n = subsonic_get_albums_ordered(albums_order, off, result_albums + off, want);
 			snprintf(result_title, sizeof(result_title), "%s", tr("albums"));
 			break;
 
@@ -2939,12 +2981,14 @@ static void build_list_page(gui_config_t *cfg) {
 	list_top = settingsrow_content_top(cfg);
 	list_body_h = cfg->screen_height - list_top;
 
-	// Two buttons on the heading: what to play, and the search. Which lists
-	// wear the first is list_play_update()'s to say.
-	settingsrow_title_corner_slots(list_title, cfg, 2);
+	// Three buttons on the heading, the same three the system player's lists
+	// wear: what to play, in which order, and the search. Which of them a list
+	// has use for is fill_list()'s to say.
 	corner_button(list_screen, cfg, 0, &icon_search, list_search_cb, ZERO_ICON_SEARCH);
-	list_play_btn = corner_button(list_screen, cfg, 1, &icon_circle_play, list_play_cb, ZERO_ICON_PLAY);
+	list_sort_btn = corner_button(list_screen, cfg, 1, &icon_sort_az, list_sort_cb, ZERO_ICON_SORT);
+	list_play_btn = corner_button(list_screen, cfg, 2, &icon_circle_play, list_play_cb, ZERO_ICON_PLAY);
 	lv_obj_set_hidden(list_play_btn, true);
+	lv_obj_set_hidden(list_sort_btn, true);
 
 	list_tabs = lv_obj_create(list_screen);
 	lv_obj_set_size(list_tabs, cfg->screen_width - 2 * cfg->padding, LIST_TABS_H);
@@ -3010,6 +3054,7 @@ static void download_done(bool ok, const char *path) {
 	(void)path;
 	gui_post(download_done_async, (void *)(intptr_t)ok);
 }
+
 
 
 

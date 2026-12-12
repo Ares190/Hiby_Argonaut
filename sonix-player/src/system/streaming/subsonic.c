@@ -1024,6 +1024,14 @@ static int album_list_of(const char *type, int year, int offset, subsonic_album_
 	return count;
 }
 
+int subsonic_get_albums_ordered(subsonic_album_order_t order, int offset, subsonic_album_t *out, int max) {
+	static const char *const TYPE[] = {"alphabeticalByName", "newest", "frequent", "random"};
+	if (order < 0 || order >= (int)(sizeof(TYPE) / sizeof(TYPE[0]))) {
+		order = SUBSONIC_ALBUMS_NAME;
+	}
+	return album_list_of(TYPE[order], 0, offset, out, max);
+}
+
 int subsonic_get_albums_by_year(int year, int offset, subsonic_album_t *out, int max) {
 	if (year <= 0) {
 		return 0;
