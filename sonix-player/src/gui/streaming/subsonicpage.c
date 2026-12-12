@@ -27,6 +27,7 @@
 #include "src/gui/wireless/wifisettings.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
+#include "src/system/device/power.h"
 #include "src/system/core/utils.h"
 #include "src/system/decode/growfile.h"
 #include "src/system/net/wifi.h"
@@ -285,6 +286,8 @@ static const char subsonic_art_owner;
 
 static int slot_owner[QOBUZART_SLOTS];
 static lv_timer_t *art_timer;
+static lv_timer_t *queue_watch_timer;
+static lv_timer_t *downloads_timer;
 
 static bool art_any_pending(void) {
 	for (int i = 0; i < QOBUZART_SLOTS; i++) {
@@ -2410,8 +2413,11 @@ static void logout_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 
 static void downloads_tick_cb(lv_timer_t *timer) {
-	(void)timer;
 	if (!downloads_screen || lv_screen_active() != downloads_screen) {
+		// Nothing to draw and nobody to draw it for: the timer stops itself
+		// and is woken again when the Downloads page is opened. A progress
+		// bar that is not on screen is worth no wake-ups at all.
+		lv_timer_pause(timer);
 		return;
 	}
 
@@ -2461,6 +2467,9 @@ static void cancel_all_cb(lv_event_t *e) {
 
 static void open_downloads_cb(lv_event_t *e) {
 	(void)e;
+	if (downloads_timer) {
+		lv_timer_resume(downloads_timer); // the progress bar wants drawing again
+	}
 	switch_screen(downloads_screen);
 }
 
@@ -3115,9 +3124,28 @@ void subsonicpage_init(gui_config_t *cfg) {
 	subsonicdl_set_done_cb(download_done);
 	device_state_add_prepare_cb(subsonic_prepare_track);
 
-	lv_timer_create(queue_watch_cb, 1000, NULL);
-	lv_timer_create(downloads_tick_cb, 500, NULL);
-	art_timer = lv_timer_create(art_poll_cb, 120, NULL);
+	// These three run while the player is awake and stop when it is not: with
+	// the screen dark there is nothing to draw and no queue to protect, and
+	// waking the processor for it all night is exactly what the standby
+	// handling exists to avoid.
+	//
+	// The periods are the shortest each thing is worth. The queue is watched
+	// twice a second rather than five times: it exists to keep the files that
+	// are playing from being thrown out of the cache, and two seconds is far
+	// inside the time one track takes. The covers are looked for at a third
+	// of the old rate, which nobody sees -- they arrive a fifth of a second
+	// later on a page that is still settling.
+	queue_watch_timer = lv_timer_create(queue_watch_cb, 2000, NULL);
+	// Not stopped altogether while the screen is dark: music is often left
+	// playing that way, and this is what keeps the files being played from
+	// being thrown out of the cache. Fifteen times less often instead, which
+	// is still many times per track.
+	power_slow_in_standby(queue_watch_timer, 30000);
+	downloads_timer = lv_timer_create(downloads_tick_cb, 500, NULL);
+	lv_timer_pause(downloads_timer); // nothing to show until the page opens
+	power_pause_in_standby(downloads_timer);
+	art_timer = lv_timer_create(art_poll_cb, 300, NULL);
+	power_pause_in_standby(art_timer);
 	lv_timer_pause(art_timer);
 	art_drop_timer = lv_timer_create(art_drop_cb, ART_DROP_DELAY_MS, NULL);
 	lv_timer_pause(art_drop_timer);
