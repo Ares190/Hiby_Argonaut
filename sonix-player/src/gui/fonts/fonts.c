@@ -234,24 +234,49 @@ static void raise_face(lv_font_t *face, int size, int per_mille) {
 
 // One size as the interface draws it: the main face with the other scripts
 // chained behind. NULL when the main face cannot be opened.
+// The face the reader picked in Settings > Appearance > Font, or empty for
+// the one the firmware ships. It leads every chain and the shipped face stands
+// right behind it, so a font with no Cyrillic -- Bitcount, say -- still draws
+// a Russian artist's name: in the shipped face rather than in nothing at all.
+static char user_file[512];
+
+const char *fonts_user_face(void) { return user_file; }
+
 static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 	// The face this size draws from. The bold heading font uses the bold
 	// file when the firmware has one; the regular stands in otherwise,
 	// which reads fine at heading sizes even if it is not actually heavier.
 	lv_font_t *head = NULL;
-	if (ui->bold && bold_file) {
+	// The picked face leads, in both weights: a picked font is the look the
+	// reader asked for, and half of it in the shipped face's bold would be
+	// two looks on one screen.
+	if (user_file[0]) {
+		head = open_face(user_file, size);
+	}
+	if (!head && !user_file[0] && ui->bold && bold_file) {
 		head = open_face(bold_file, size);
 	}
 	if (!head) {
 		head = open_face(regular_file, size);
 	}
 	if (!head) {
-		fprintf(stderr, "fonts: cannot open %s at %dpx\n", regular_file, size);
+		fprintf(stderr, "fonts: cannot open %s at %dpx\n", user_file[0] ? user_file : regular_file, size);
 		return NULL;
 	}
 
 	freetype_glyph_dsc = head->get_glyph_dsc;
 	lv_font_t *tail = head;
+
+	// The shipped face behind the picked one, for whatever the picked one has
+	// not got. This is the whole of the safety net: no character is ever
+	// missing, it is only drawn in a different hand.
+	if (user_file[0] && regular_file) {
+		lv_font_t *main = open_face(regular_file, size);
+		if (main) {
+			tail->fallback = main;
+			tail = main;
+		}
+	}
 
 	lv_font_t *rodin = NULL;
 	if (ui->bold && japanese.bold) {
@@ -443,6 +468,52 @@ static void rescale_labels(lv_obj_t *obj, const int32_t *old_line) {
 	for (uint32_t i = 0; i < count; i++) {
 		rescale_labels(lv_obj_get_child(obj, (int32_t)i), old_line);
 	}
+}
+
+// Puts a picked face at the head of every chain, or the shipped one back when
+// `path` is empty. Refused, changing nothing, when the face cannot be opened:
+// a font that draws nothing at all is worse than one the reader did not pick.
+bool fonts_set_user_face(const char *path) {
+	const char *want = (path && path[0]) ? path : "";
+	if (strcmp(want, user_file) == 0) {
+		return true;
+	}
+
+	char before[sizeof(user_file)];
+	snprintf(before, sizeof(before), "%s", user_file);
+	snprintf(user_file, sizeof(user_file), "%s", want);
+
+	int32_t old_line[UI_FONT_COUNT];
+	for (size_t i = 0; i < UI_FONT_COUNT; i++) {
+		old_line[i] = lv_font_get_line_height(ui_fonts[i].font);
+	}
+
+	set_built[0] = false;
+	set_built[1] = false;
+	if (!build_set(large_text)) {
+		snprintf(user_file, sizeof(user_file), "%s", before);
+		set_built[0] = false;
+		set_built[1] = false;
+		build_set(large_text);
+		return false;
+	}
+	for (size_t i = 0; i < UI_FONT_COUNT; i++) {
+		*ui_fonts[i].font = sets[large_text][i];
+	}
+
+	// The same re-laying out a text size change needs: the pages measured
+	// themselves against the old face and have to measure themselves again.
+	for (lv_display_t *disp = lv_display_get_next(NULL); disp; disp = lv_display_get_next(disp)) {
+		for (uint32_t i = 0; i < disp->screen_cnt; i++) {
+			rescale_labels(disp->screens[i], old_line);
+			lv_obj_refresh_style(disp->screens[i], LV_PART_ANY, LV_STYLE_PROP_ANY);
+		}
+	}
+	for (int i = 0; i < change_callback_count; i++) {
+		change_callbacks[i]();
+	}
+	fprintf(stderr, "fonts: drawing with %s\n", user_file[0] ? user_file : "the face the firmware ships");
+	return true;
 }
 
 bool fonts_set_large_text(bool large) {

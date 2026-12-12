@@ -77,6 +77,16 @@ bool fonts_large_text(void);
 // cannot be opened at the new sizes.
 bool fonts_set_large_text(bool large);
 
+// The face the reader picked in Settings > Appearance > Font, empty for the
+// one the firmware ships.
+const char *fonts_user_face(void);
+
+// Puts `path` at the head of every chain, or the shipped face back when it is
+// NULL or empty. False, changing nothing, when that face cannot be opened.
+// The shipped face stays behind it in the chain either way: a font with no
+// Cyrillic still draws a Russian name, in the other hand.
+bool fonts_set_user_face(const char *path);
+
 // Called after every such switch, for a page that worked something out from a
 // font when it was built and has to work it out again.
 void fonts_register_change(void (*cb)(void));
