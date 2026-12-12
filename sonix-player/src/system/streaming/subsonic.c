@@ -46,6 +46,11 @@ static void set_error(const char *fmt, ...) {
 
 static void clear_error(void) { last_error[0] = '\0'; }
 
+// The gathered list of years, defined with the rest of the listings that have
+// no endpoint of their own. Forgotten whenever the account behind the session
+// changes.
+static void years_forget(void);
+
 // Scrobbling can be turned off without signing out: some servers are shared,
 // and a listener may not want every play written into their history.
 static bool scrobble_on = true;
@@ -67,6 +72,7 @@ void subsonic_init(void) {
 		salt[0] = '\0';
 		token[0] = '\0';
 	}
+	years_forget();
 
 	printf("subsonic: %s, %s\n", subsonic_configured() ? "server saved" : "no server",
 		   subsonic_logged_in() ? "saved session" : "no session");
@@ -180,6 +186,8 @@ void subsonic_set_scrobble_enabled(bool on) {
 }
 
 void subsonic_logout(void) {
+	years_forget();
+
 	salt[0] = '\0';
 	token[0] = '\0';
 	config_set("subsonic", "salt", "");
@@ -818,6 +826,213 @@ int subsonic_get_albums(int offset, subsonic_album_t *out, int max) {
 
 	api_done(body, &doc);
 	return count;
+}
+
+// ---------------------------------------------------------------------------
+// The listings the API has no direct call for
+//
+// "All songs", "album artists" and "years" are all things a music player shows
+// and Subsonic has no endpoint for. Each is assembled out of a call it does
+// have, in the way its own implementers say to do it.
+// ---------------------------------------------------------------------------
+
+int subsonic_get_all_songs(int offset, subsonic_song_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	// An empty query is the whole library: Navidrome's own API documentation
+	// says so, and it is how the other clients build their Songs list. The two
+	// other buckets are turned off so the server does not search for them and
+	// send what nobody will use.
+	char params[96];
+	snprintf(params, sizeof(params), "query=&songCount=%d&songOffset=%d&artistCount=0&albumCount=0", max,
+			 offset < 0 ? 0 : offset);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("search3.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int songs = json_path(&doc, response(&doc), "searchResult3.song");
+	int count = read_slice(&doc, songs, song_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+// Whether one artist from getArtists releases records of its own.
+//
+// Navidrome labels each name with an OpenSubsonic `roles` array, and
+// "albumartist" is the role this needs. A server that says nothing about roles
+// is answered with what it does give: a name with albums of its own is an
+// album artist here.
+static bool artist_is_album_artist(const json_doc_t *doc, int obj) {
+	int roles = json_get(doc, obj, "roles");
+	int count = json_len(doc, roles);
+	bool named = false;
+	for (int i = 0; i < count; i++) {
+		char role[32];
+		if (!json_str(doc, json_at(doc, roles, i), role, sizeof(role)) || !role[0]) {
+			continue;
+		}
+		named = true;
+		if (strcasecmp(role, "albumartist") == 0) {
+			return true;
+		}
+	}
+
+	// The server named the roles and none of them was album artist.
+	if (named) {
+		return false;
+	}
+	return json_obj_long(doc, obj, "albumCount", 0) > 0;
+}
+
+int subsonic_get_album_artists(int offset, subsonic_artist_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getArtists.view", NULL, &body, &doc)) {
+		return -1;
+	}
+
+	// The same flattening as subsonic_get_artists(), with the names that
+	// release nothing of their own left out before the slice is cut.
+	int indexes = json_path(&doc, response(&doc), "artists.index");
+	int index_count = json_len(&doc, indexes);
+
+	int seen = 0;
+	int count = 0;
+	for (int i = 0; i < index_count && count < max; i++) {
+		int artists = json_get(&doc, json_at(&doc, indexes, i), "artist");
+		int artist_count = json_len(&doc, artists);
+		for (int k = 0; k < artist_count && count < max; k++) {
+			int obj = json_at(&doc, artists, k);
+			if (!artist_is_album_artist(&doc, obj)) {
+				continue;
+			}
+			if (seen++ < offset) {
+				continue;
+			}
+			read_artist(&doc, obj, &out[count++]);
+		}
+	}
+
+	api_done(body, &doc);
+	return count;
+}
+
+// The years, gathered out of the albums and then kept for the rest of the
+// session. Walking the albums is several requests on a library of any size,
+// and the answer changes only when the library is rescanned.
+#define SUBSONIC_YEAR_MAX 256
+static subsonic_year_t years_held[SUBSONIC_YEAR_MAX];
+static int years_held_count = -1; // -1: not gathered yet
+
+static void years_forget(void) { years_held_count = -1; }
+
+static void year_add(int year) {
+	if (year <= 0) {
+		return;
+	}
+	for (int i = 0; i < years_held_count; i++) {
+		if (years_held[i].year == year) {
+			years_held[i].album_count++;
+			return;
+		}
+	}
+	if (years_held_count >= SUBSONIC_YEAR_MAX) {
+		return;
+	}
+	years_held[years_held_count].year = year;
+	years_held[years_held_count].album_count = 1;
+	years_held_count++;
+}
+
+static int year_newer_first(const void *a, const void *b) {
+	const subsonic_year_t *x = a;
+	const subsonic_year_t *y = b;
+	return y->year - x->year;
+}
+
+static void years_gather(void) {
+	years_held_count = 0;
+
+	// One page at a time: the album list is paged, and a page is all the
+	// memory a device with 64 MB should give this.
+	static subsonic_album_t batch[128];
+	int offset = 0;
+	for (int page = 0; page < 40; page++) {
+		int n = subsonic_get_albums(offset, batch, 128);
+		if (n < 0) {
+			break;
+		}
+		for (int i = 0; i < n; i++) {
+			year_add(batch[i].year);
+		}
+		offset += n;
+		if (n < 128) {
+			break;
+		}
+	}
+
+	qsort(years_held, (size_t)years_held_count, sizeof(years_held[0]), year_newer_first);
+}
+
+int subsonic_get_years(subsonic_year_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+	if (years_held_count < 0) {
+		years_gather();
+	}
+	int count = years_held_count < max ? years_held_count : max;
+	memcpy(out, years_held, (size_t)count * sizeof(*out));
+	return count;
+}
+
+// The album list under one of getAlbumList2's orderings. `year` is the one
+// `type=byYear` asks for, and 0 for the orderings that take none.
+static int album_list_of(const char *type, int year, int offset, subsonic_album_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char params[128];
+	if (year > 0) {
+		snprintf(params, sizeof(params), "type=%s&fromYear=%d&toYear=%d&size=%d&offset=%d", type, year, year, max,
+				 offset < 0 ? 0 : offset);
+	} else {
+		snprintf(params, sizeof(params), "type=%s&size=%d&offset=%d", type, max, offset < 0 ? 0 : offset);
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getAlbumList2.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int albums = json_path(&doc, response(&doc), "albumList2.album");
+	int count = read_slice(&doc, albums, album_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_get_albums_by_year(int year, int offset, subsonic_album_t *out, int max) {
+	if (year <= 0) {
+		return 0;
+	}
+	return album_list_of("byYear", year, offset, out, max);
+}
+
+int subsonic_get_frequent_albums(int offset, subsonic_album_t *out, int max) {
+	return album_list_of("frequent", 0, offset, out, max);
 }
 
 int subsonic_get_starred_songs(int offset, subsonic_song_t *out, int max) {

@@ -82,6 +82,11 @@ typedef enum {
 	JOB_SEARCH_ARTISTS,
 	JOB_GENRES,
 	JOB_GENRE_SONGS,
+	JOB_ALL_TRACKS,
+	JOB_ALBUM_ARTISTS,
+	JOB_YEARS,
+	JOB_YEAR_ALBUMS,
+	JOB_FREQUENT,
 	JOB_ARTIST_INFO,
 	JOB_LYRICS,
 	JOB_CREATE_PLAYLIST,
@@ -118,6 +123,7 @@ static subsonic_album_t result_albums[SUBSONIC_MAX_HELD];
 static subsonic_artist_t result_artists[SUBSONIC_MAX_HELD];
 static subsonic_playlist_t result_playlists[SUBSONIC_MAX_HELD];
 static subsonic_genre_t result_genres[SUBSONIC_MAX_HELD];
+static subsonic_year_t result_years[SUBSONIC_MAX_HELD];
 static char result_text_full[SUBSONIC_LONG_TEXT_MAX];
 static int result_count;
 static int result_from;
@@ -197,6 +203,14 @@ static void rebuild_home(void);
 static void row_clicked_cb(lv_event_t *e);
 static void show_text_page(const char *title, const char *text);
 static lv_obj_t *new_playlist_screen;
+static void open_new_playlist_cb(lv_event_t *e);
+static void list_tabs_update(void);
+
+// "1 albums" is the kind of detail that makes a page look machine-made, so the
+// singular is its own key rather than a suffix: Spanish does not take an "s".
+static const char *count_text(int n, const char *plural, const char *singular) {
+	return tr(n == 1 ? singular : plural);
+}
 
 static void duration_text(int seconds, char *out, size_t size) {
 	if (seconds <= 0) {
@@ -407,23 +421,29 @@ static void list_unloaded_cb(lv_event_t *e) {
 
 static bool song_list_kind(job_kind_t kind) {
 	return kind == JOB_ALBUM_TRACKS || kind == JOB_PLAYLIST_TRACKS || kind == JOB_RANDOM ||
-		   kind == JOB_FAV_SONGS || kind == JOB_SEARCH_SONGS || kind == JOB_GENRE_SONGS;
+		   kind == JOB_FAV_SONGS || kind == JOB_SEARCH_SONGS || kind == JOB_GENRE_SONGS ||
+		   kind == JOB_ALL_TRACKS;
 }
 
 static bool album_list_kind(job_kind_t kind) {
 	return kind == JOB_ARTIST_ALBUMS || kind == JOB_NEWEST || kind == JOB_ALBUMS ||
-		   kind == JOB_FAV_ALBUMS || kind == JOB_SEARCH_ALBUMS;
+		   kind == JOB_FAV_ALBUMS || kind == JOB_SEARCH_ALBUMS || kind == JOB_YEAR_ALBUMS ||
+		   kind == JOB_FREQUENT;
 }
 
 static bool artist_list_kind(job_kind_t kind) {
-	return kind == JOB_ARTISTS || kind == JOB_FAV_ARTISTS || kind == JOB_SEARCH_ARTISTS;
+	return kind == JOB_ARTISTS || kind == JOB_FAV_ARTISTS || kind == JOB_SEARCH_ARTISTS ||
+		   kind == JOB_ALBUM_ARTISTS;
 }
 
 static bool playlist_list_kind(job_kind_t kind) { return kind == JOB_PLAYLISTS; }
 
+// The three lists behind the one Favourites row, shown as tabs the way the
+// search page groups its hits.
 static bool favourite_list_kind(job_kind_t kind) {
 	return kind == JOB_FAV_SONGS || kind == JOB_FAV_ALBUMS || kind == JOB_FAV_ARTISTS;
 }
+
 
 // The row the menu was opened on. The menu is modal, so one is enough; the
 // identifiers are copied, not pointed at, so a list reload cannot change them.
@@ -709,7 +729,7 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 	lv_obj_set_event_bubble(row, true);
 	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
 
-	if (cover_url && cover_url[0] && index < SUBSONIC_MAX_HELD) {
+	if (cover_url && cover_url[0] && index >= 0 && index < SUBSONIC_MAX_HELD) {
 		lv_obj_t *thumb = lv_image_create(row);
 		lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
 		lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
@@ -780,6 +800,13 @@ static void fill_list(int from) {
 	}
 	list_kind = result_kind;
 
+	// The line that makes a playlist, at the top of the list of them. It is
+	// not a result, so it is not in the arrays and holds no index in them.
+	if (from == 0 && result_kind == JOB_PLAYLISTS && !playlist_pick_mode) {
+		make_row(tr("new_playlist"), "", NULL, -1);
+	}
+	list_tabs_update();
+
 	for (int i = from; i < result_count; i++) {
 		char detail[400];
 
@@ -789,7 +816,8 @@ static void fill_list(int from) {
 		case JOB_RANDOM:
 		case JOB_FAV_SONGS:
 		case JOB_SEARCH_SONGS:
-		case JOB_GENRE_SONGS: {
+		case JOB_GENRE_SONGS:
+		case JOB_ALL_TRACKS: {
 			const subsonic_song_t *t = &result_songs[i];
 			char length[16];
 			duration_text(t->duration, length, sizeof(length));
@@ -805,7 +833,9 @@ static void fill_list(int from) {
 		case JOB_NEWEST:
 		case JOB_ALBUMS:
 		case JOB_FAV_ALBUMS:
-		case JOB_SEARCH_ALBUMS: {
+		case JOB_SEARCH_ALBUMS:
+		case JOB_YEAR_ALBUMS:
+		case JOB_FREQUENT: {
 			const subsonic_album_t *a = &result_albums[i];
 			if (a->year > 0) {
 				snprintf(detail, sizeof(detail), "%s \xC2\xB7 %d", a->artist, a->year);
@@ -821,10 +851,11 @@ static void fill_list(int from) {
 		}
 		case JOB_ARTISTS:
 		case JOB_FAV_ARTISTS:
-		case JOB_SEARCH_ARTISTS: {
+		case JOB_SEARCH_ARTISTS:
+		case JOB_ALBUM_ARTISTS: {
 			const subsonic_artist_t *a = &result_artists[i];
 			char count[48];
-			snprintf(count, sizeof(count), tr("%d albums"), a->album_count);
+			snprintf(count, sizeof(count), count_text(a->album_count, "%d albums", "%d album"), a->album_count);
 			char cover[QOBUZART_URL_MAX];
 			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
@@ -832,17 +863,26 @@ static void fill_list(int from) {
 			make_row(a->name, a->album_count > 0 ? count : "", cover, i);
 			break;
 		}
+		case JOB_YEARS: {
+			const subsonic_year_t *y = &result_years[i];
+			char count[64];
+			snprintf(count, sizeof(count), count_text(y->album_count, "%d albums", "%d album"), y->album_count);
+			char label[16];
+			snprintf(label, sizeof(label), "%d", y->year);
+			make_row(label, count, NULL, i);
+			break;
+		}
 		case JOB_GENRES: {
 			const subsonic_genre_t *g = &result_genres[i];
 			char count[64];
-			snprintf(count, sizeof(count), tr("%d songs"), g->song_count);
+			snprintf(count, sizeof(count), count_text(g->song_count, "%d songs", "%d song"), g->song_count);
 			make_row(g->name, count, NULL, i);
 			break;
 		}
 		case JOB_PLAYLISTS: {
 			const subsonic_playlist_t *p = &result_playlists[i];
 			char count[48];
-			snprintf(count, sizeof(count), tr("%d songs"), p->song_count);
+			snprintf(count, sizeof(count), count_text(p->song_count, "%d songs", "%d song"), p->song_count);
 			char cover[QOBUZART_URL_MAX];
 			if (!subsonic_cover_url(p->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
@@ -1353,6 +1393,10 @@ static bool job_pages(job_kind_t kind) {
 	case JOB_SEARCH_ALBUMS:
 	case JOB_SEARCH_ARTISTS:
 	case JOB_GENRE_SONGS:
+	case JOB_ALL_TRACKS:
+	case JOB_ALBUM_ARTISTS:
+	case JOB_YEAR_ALBUMS:
+	case JOB_FREQUENT:
 		return true;
 	default:
 		return false;
@@ -1360,7 +1404,8 @@ static bool job_pages(job_kind_t kind) {
 }
 
 static bool job_is_list(job_kind_t kind) {
-	return job_pages(kind) || kind == JOB_PLAYLISTS || kind == JOB_RANDOM || kind == JOB_GENRES;
+	return job_pages(kind) || kind == JOB_PLAYLISTS || kind == JOB_RANDOM || kind == JOB_GENRES ||
+		   kind == JOB_YEARS;
 }
 
 static void *worker_main(void *arg) {
@@ -1432,17 +1477,17 @@ static void *worker_main(void *arg) {
 
 		case JOB_FAV_SONGS:
 			n = subsonic_get_starred_songs(off, result_songs + off, want);
-			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_tracks"));
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourites"));
 			break;
 
 		case JOB_FAV_ALBUMS:
 			n = subsonic_get_starred_albums(off, result_albums + off, want);
-			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_albums"));
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourites"));
 			break;
 
 		case JOB_FAV_ARTISTS:
 			n = subsonic_get_starred_artists(off, result_artists + off, want);
-			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_artists"));
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourites"));
 			break;
 
 		case JOB_SEARCH_SONGS:
@@ -1468,6 +1513,33 @@ static void *worker_main(void *arg) {
 		case JOB_GENRE_SONGS:
 			n = subsonic_get_songs_by_genre(job.text, off, result_songs + off, want);
 			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_ALL_TRACKS:
+			n = subsonic_get_all_songs(off, result_songs + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("music_all_tracks"));
+			break;
+
+		case JOB_ALBUM_ARTISTS:
+			n = subsonic_get_album_artists(off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("music_album_artists"));
+			break;
+
+		// The years come as one list rather than page by page: there are a
+		// dozen of them, and the walking is done once in the client.
+		case JOB_YEARS:
+			n = subsonic_get_years(result_years, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("music_year"));
+			break;
+
+		case JOB_YEAR_ALBUMS:
+			n = subsonic_get_albums_by_year(job.index, off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_FREQUENT:
+			n = subsonic_get_frequent_albums(off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("music_most_played"));
 			break;
 
 		case JOB_ARTIST_INFO:
@@ -1649,7 +1721,15 @@ static void row_clicked_cb(lv_event_t *e) {
 		return;
 	}
 	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0 || index >= result_count) {
+	if (index < 0) {
+		// The one row that is not a row of results: the "new playlist" line
+		// at the top of the playlists.
+		if (list_kind == JOB_PLAYLISTS && !playlist_pick_mode) {
+			open_new_playlist_cb(NULL);
+		}
+		return;
+	}
+	if (index >= result_count) {
 		return;
 	}
 
@@ -1659,9 +1739,18 @@ static void row_clicked_cb(lv_event_t *e) {
 	case JOB_ARTISTS:
 	case JOB_FAV_ARTISTS:
 	case JOB_SEARCH_ARTISTS:
+	case JOB_ALBUM_ARTISTS:
 		job.kind = JOB_ARTIST_ALBUMS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_artists[index].id);
 		snprintf(job.text, sizeof(job.text), "%s", result_artists[index].name);
+		run(&job, "loading");
+		return;
+
+	// A year is a door to the records that came out in it.
+	case JOB_YEARS:
+		job.kind = JOB_YEAR_ALBUMS;
+		job.index = result_years[index].year;
+		snprintf(job.text, sizeof(job.text), "%d", result_years[index].year);
 		run(&job, "loading");
 		return;
 
@@ -1670,6 +1759,8 @@ static void row_clicked_cb(lv_event_t *e) {
 	case JOB_ALBUMS:
 	case JOB_FAV_ALBUMS:
 	case JOB_SEARCH_ALBUMS:
+	case JOB_YEAR_ALBUMS:
+	case JOB_FREQUENT:
 		job.kind = JOB_ALBUM_TRACKS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_albums[index].id);
 		snprintf(job.text, sizeof(job.text), "%s", result_albums[index].title);
@@ -1702,6 +1793,7 @@ static void row_clicked_cb(lv_event_t *e) {
 	case JOB_FAV_SONGS:
 	case JOB_SEARCH_SONGS:
 	case JOB_GENRE_SONGS:
+	case JOB_ALL_TRACKS:
 		job.kind = JOB_PLAY;
 		job.index = index;
 		run(&job, NULL);
@@ -1888,8 +1980,9 @@ static void search_accept_cb(lv_event_t *e) {
 	run(&job, "searching");
 }
 
-static void open_search_cb(lv_event_t *e) {
-	(void)e;
+static void open_search_category(int kind) {
+	search_kind_index = kind < 0 || kind > 2 ? 0 : kind;
+	paint_search_pills();
 	lv_textarea_set_text(search_field, "");
 	keyboard_reset(search_keyboard);
 	lv_obj_add_state(search_field, LV_STATE_FOCUSED);
@@ -2071,17 +2164,28 @@ static void open_login_cb(lv_event_t *e) {
 
 static lv_obj_t *home_grid;
 static lv_obj_t *settings_btn;
+static lv_obj_t *home_search_btn;
 static gui_config_t *home_cfg;
+
+// The magnifier goes with the settings gear on the home page, exactly where
+// the Music page puts its own pair: the gear in the corner, the magnifier to
+// its left.
+static void home_search_cb(lv_event_t *e) {
+	(void)e;
+	open_search_category(0);
+}
 
 static void update_corner_buttons(void) {
 	if (!settings_btn) {
 		return;
 	}
 	lv_obj_set_hidden(settings_btn, !subsonic_logged_in());
+	lv_obj_set_hidden(home_search_btn, !subsonic_logged_in());
 }
 
-static lv_obj_t *corner_button(gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph, lv_event_cb_t cb) {
-	lv_obj_t *button = lv_btn_create(subsonic_screen);
+static lv_obj_t *corner_button(lv_obj_t *parent, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph,
+							   lv_event_cb_t cb) {
+	lv_obj_t *button = lv_btn_create(parent);
 	lv_obj_set_size(button, 56, 56);
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(button, 0, 0);
@@ -2287,17 +2391,17 @@ static void home_job(job_kind_t kind) {
 	run(&job, "loading");
 }
 
-static void act_search(void) { open_search_cb(NULL); }
-static void act_fav_songs(void) { home_job(JOB_FAV_SONGS); }
-static void act_fav_albums(void) { home_job(JOB_FAV_ALBUMS); }
-static void act_fav_artists(void) { home_job(JOB_FAV_ARTISTS); }
+static void act_all_tracks(void) { home_job(JOB_ALL_TRACKS); }
 static void act_albums(void) { home_job(JOB_ALBUMS); }
 static void act_artists(void) { home_job(JOB_ARTISTS); }
+static void act_album_artists(void) { home_job(JOB_ALBUM_ARTISTS); }
 static void act_genres(void) { home_job(JOB_GENRES); }
+static void act_years(void) { home_job(JOB_YEARS); }
+static void act_favourites(void) { home_job(JOB_FAV_SONGS); }
+static void act_most_played(void) { home_job(JOB_FREQUENT); }
+static void act_playlists(void) { open_playlists_cb(NULL); }
 static void act_newest(void) { home_job(JOB_NEWEST); }
 static void act_random(void) { home_job(JOB_RANDOM); }
-static void act_playlists(void) { open_playlists_cb(NULL); }
-static void act_new_playlist(void) { open_new_playlist_cb(NULL); }
 static void act_downloaded(void) { open_downloaded_cb(NULL); }
 static void act_downloads(void) { open_downloads_cb(NULL); }
 static void act_wifi(void) { open_wifi_settings_cb(NULL); }
@@ -2321,19 +2425,23 @@ static void rebuild_home(void) {
 		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
 		HOME_TILE("downloads", &icon_download, act_downloads);
 	} else {
-		HOME_TILE("search", &icon_menu_explorer, act_search);
-		HOME_TILE("favourite_tracks", &icon_menu_favourites, act_fav_songs);
-		HOME_TILE("favourite_albums", &icon_menu_album, act_fav_albums);
-		HOME_TILE("favourite_artists", &icon_menu_artist, act_fav_artists);
+		// The nine tiles of the system player's Music page, in its order and
+		// with its own captions and pictures, so the two pages are read as one
+		// thing. Then the ones a server has and a card does not.
+		HOME_TILE("music_all_tracks", &icon_menu_all, act_all_tracks);
 		HOME_TILE("albums", &icon_menu_album, act_albums);
 		HOME_TILE("artists", &icon_menu_artist, act_artists);
-		HOME_TILE("genres", &icon_menu_genre, act_genres);
-		HOME_TILE("recently_added", &icon_menu_year, act_newest);
+		HOME_TILE("music_album_artists", &icon_menu_album_artist, act_album_artists);
+		HOME_TILE("music_genres", &icon_menu_genre, act_genres);
+		HOME_TILE("music_year", &icon_menu_year, act_years);
+		HOME_TILE("favourites", &icon_menu_favourites, act_favourites);
+		HOME_TILE("music_most_played", &icon_menu_most_played, act_most_played);
 		HOME_TILE("playlists", &icon_menu_playlist, act_playlists);
-		HOME_TILE("new_playlist", &icon_menu_playlist, act_new_playlist);
-		HOME_TILE("random_songs", &icon_menu_all, act_random);
-		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
-		HOME_TILE("downloads", &icon_download, act_downloads);
+
+		HOME_TILE("recently_added", &icon_menu_music, act_newest);
+		HOME_TILE("random_songs", &icon_menu_explorer, act_random);
+		HOME_TILE("downloaded_music", &icon_menu_file_explorer, act_downloaded);
+		HOME_TILE("downloads", &icon_menu_wifi_transfer, act_downloads);
 	}
 #undef HOME_TILE
 
@@ -2362,6 +2470,72 @@ bool subsonicpage_open_album(const char *album_id, const char *title) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// The three tabs of the one Favourites page
+//
+// Favourites has three lists behind it -- the tracks, the albums and the
+// artists -- and they share this screen, told apart by these, the way the
+// search page groups its hits.
+// ---------------------------------------------------------------------------
+
+#define LIST_TABS_H 56
+#define LIST_TABS_GAP 10
+
+static lv_obj_t *list_tabs;
+static lv_obj_t *list_tab_btn[3];
+static int list_top;
+static int list_body_h;
+
+static void list_tab_paint(void) {
+	for (int i = 0; i < 3; i++) {
+		bool on = (i == 0 && list_kind == JOB_FAV_SONGS) || (i == 1 && list_kind == JOB_FAV_ALBUMS) ||
+				  (i == 2 && list_kind == JOB_FAV_ARTISTS);
+		lv_obj_set_style_bg_color(list_tab_btn[i], on ? theme()->accent : theme()->surface_pressed, 0);
+		lv_obj_set_style_text_color(lv_obj_get_child(list_tab_btn[i], 0), on ? lv_color_white() : theme()->text_primary,
+									0);
+	}
+}
+
+static void list_tab_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	int tab = (int)(intptr_t)lv_event_get_user_data(e);
+	if (tab < 0 || tab > 2) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = tab == 1 ? JOB_FAV_ALBUMS : (tab == 2 ? JOB_FAV_ARTISTS : JOB_FAV_SONGS);
+	run(&job, "loading");
+}
+
+// The tabs take the top of the body, so the list starts under them. Every
+// other list leaves the body where the page built it.
+static void list_tabs_update(void) {
+	bool on = favourite_list_kind(list_kind);
+	lv_obj_set_hidden(list_tabs, !on);
+	int top = list_top + (on ? LIST_TABS_H + LIST_TABS_GAP : 0);
+	lv_obj_align(list_container, LV_ALIGN_TOP_LEFT, 0, top);
+	lv_obj_set_height(list_container, list_body_h - top);
+	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, top + 100);
+	if (on) {
+		list_tab_paint();
+	}
+}
+
+// The magnifier: the search, opened on the kind of thing this list is made
+// of, so albums are searched among albums and not among tracks.
+static void list_search_cb(lv_event_t *e) {
+	(void)e;
+	int kind = 0;
+	if (album_list_kind(list_kind)) {
+		kind = 1;
+	} else if (artist_list_kind(list_kind)) {
+		kind = 2;
+	}
+	open_search_category(kind);
+}
+
 static void build_list_page(gui_config_t *cfg) {
 	list_screen = lv_obj_create(NULL);
 	lv_obj_add_event_cb(list_screen, list_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
@@ -2369,12 +2543,49 @@ static void build_list_page(gui_config_t *cfg) {
 	list_container = settingsrow_page(list_screen, cfg, "subsonic");
 	list_title = settingsrow_page_title(list_screen);
 
+	list_top = settingsrow_content_top(cfg);
+	list_body_h = cfg->screen_height - list_top;
+
+	// One button on the heading: the search. Nothing else this page needs.
+	settingsrow_title_corner_slots(list_title, cfg, 1);
+	corner_button(list_screen, cfg, 0, &icon_search, list_search_cb);
+
+	list_tabs = lv_obj_create(list_screen);
+	lv_obj_set_size(list_tabs, cfg->screen_width - 2 * cfg->padding, LIST_TABS_H);
+	lv_obj_align(list_tabs, LV_ALIGN_TOP_LEFT, cfg->padding, list_top);
+	lv_obj_set_style_bg_opa(list_tabs, 0, 0);
+	lv_obj_set_style_border_width(list_tabs, 0, 0);
+	lv_obj_set_style_radius(list_tabs, 0, 0);
+	lv_obj_set_style_pad_all(list_tabs, 0, 0);
+	lv_obj_set_style_pad_column(list_tabs, 10, 0);
+	lv_obj_set_scrollable(list_tabs, false);
+	lv_obj_set_flex_flow(list_tabs, LV_FLEX_FLOW_ROW);
+
+	static const char *const tab_name[3] = {"search_tracks_2", "albums", "artists"};
+	for (int i = 0; i < 3; i++) {
+		lv_obj_t *btn = lv_btn_create(list_tabs);
+		lv_obj_set_height(btn, LIST_TABS_H);
+		lv_obj_set_flex_grow(btn, 1);
+		lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_shadow_width(btn, 0, 0);
+		lv_obj_set_style_border_width(btn, 0, 0);
+		lv_obj_set_style_pad_hor(btn, 8, 0);
+		lv_obj_add_event_cb(btn, list_tab_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+
+		lv_obj_t *label = lv_label_create(btn);
+		lv_label_set_text(label, tr(tab_name[i]));
+		lv_obj_set_style_text_font(label, &font_ui_20, 0);
+		lv_obj_center(label);
+		list_tab_btn[i] = btn;
+	}
+	lv_obj_set_hidden(list_tabs, true);
+
 	list_empty = lv_label_create(list_screen);
 	lv_label_set_text(list_empty, tr("no_results"));
 	lv_obj_set_style_text_align(list_empty, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(list_empty, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(list_empty, &font_ui_24, 0);
-	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, settingsrow_content_top(cfg) + 100);
+	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, list_top + 100);
 	lv_obj_set_hidden(list_empty, true);
 
 	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
@@ -2404,6 +2615,7 @@ static void download_done(bool ok, const char *path) {
 	gui_post(download_done_async, (void *)(intptr_t)ok);
 }
 
+
 void subsonicpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < QOBUZART_SLOTS; i++) {
 		slot_owner[i] = -1;
@@ -2414,8 +2626,9 @@ void subsonicpage_init(gui_config_t *cfg) {
 	home_grid = gridpage_build(subsonic_screen, cfg, NULL, 0, 2, 3, true);
 	gridpage_set_scrolling(home_grid);
 
-	settingsrow_title_corner_slots(settingsrow_title(subsonic_screen, cfg, "subsonic"), cfg, 1);
-	settings_btn = corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
+	settingsrow_title_corner_slots(settingsrow_title(subsonic_screen, cfg, "subsonic"), cfg, 2);
+	settings_btn = corner_button(subsonic_screen, cfg, 0, &icon_music_settings, open_settings_cb);
+	home_search_btn = corner_button(subsonic_screen, cfg, 1, &icon_search, home_search_cb);
 
 	build_list_page(cfg);
 	build_settings_page(cfg);

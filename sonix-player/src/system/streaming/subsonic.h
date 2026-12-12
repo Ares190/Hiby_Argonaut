@@ -73,6 +73,14 @@ typedef struct {
 	int album_count;
 } subsonic_genre_t;
 
+// One year the library released records in. The API has no way to ask for the
+// years themselves -- only for the albums of a given one -- so the list is
+// gathered out of the albums, see subsonic_get_years().
+typedef struct {
+	int year;
+	int album_count;
+} subsonic_year_t;
+
 typedef struct {
 	char id[SUBSONIC_ID_MAX];
 	char name[SUBSONIC_TEXT_MAX];
@@ -151,6 +159,35 @@ int subsonic_get_random_songs(subsonic_song_t *out, int max);
 
 // The server's album list, alphabetical by name.
 int subsonic_get_albums(int offset, subsonic_album_t *out, int max);
+
+// Every song in the library, in whatever order the server keeps them.
+//
+// Subsonic has no "list all songs" call. The agreed way to ask for everything
+// is a search with an empty query, which Navidrome answers with the whole
+// library paginated (its own docs say so). The order is the server's own and
+// cannot be chosen here.
+int subsonic_get_all_songs(int offset, subsonic_song_t *out, int max);
+
+// The artists who release records of their own, as opposed to every name that
+// appears in a tag.
+//
+// getArtists answers with all of them -- composers and guest performers
+// included -- so the list is narrowed here. Navidrome labels each one with an
+// OpenSubsonic `roles` array, and "albumartist" is the role wanted. A server
+// that sends no roles gets the other answer it does give: an artist with
+// albums of its own is an album artist.
+int subsonic_get_album_artists(int offset, subsonic_artist_t *out, int max);
+
+// The years the library released records in, newest first, with how many
+// records each. Built out of the albums -- there is no endpoint for this --
+// and kept for the rest of the session, because a big library takes several
+// requests to walk.
+int subsonic_get_years(subsonic_year_t *out, int max);
+
+// The albums of one year, and the ones played the most ("frequent", the
+// server's own count of plays rather than the device's).
+int subsonic_get_albums_by_year(int year, int offset, subsonic_album_t *out, int max);
+int subsonic_get_frequent_albums(int offset, subsonic_album_t *out, int max);
 
 // The account's favourites ("starred" in the protocol). The API has no paging
 // for these, so the whole list is read and sliced, as with getArtists.
