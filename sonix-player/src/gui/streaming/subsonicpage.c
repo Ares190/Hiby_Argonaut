@@ -212,6 +212,9 @@ static void show_text_page(const char *title, const char *text);
 static lv_obj_t *new_playlist_screen;
 static void open_new_playlist_cb(lv_event_t *e);
 static void list_tabs_update(void);
+static void rows_window_update(void);
+static int row_entry(int slot);
+static void corner_place(lv_obj_t *button, gui_config_t *cfg, int slot);
 static void run(const job_t *job, const char *waiting_text);
 
 static lv_obj_t *list_play_btn;
@@ -275,11 +278,23 @@ static void run(const job_t *job, const char *waiting_text);
 
 // --- cover art -------------------------------------------------------------
 
-static lv_obj_t *row_thumbs[SUBSONIC_MAX_HELD];
-static char row_cover_url[SUBSONIC_MAX_HELD][QOBUZART_URL_MAX];
-static cover_image_t row_images[SUBSONIC_MAX_HELD];
-static bool row_has_image[SUBSONIC_MAX_HELD];
-static bool row_art_failed[SUBSONIC_MAX_HELD];
+// The cards, and only ever this many of them: a list of any length is drawn
+// with these, each filled again as the scroll brings another entry under it.
+// A list of five thousand songs costs the same widgets as one of ten, and
+// there is no ceiling on how far the reader can go.
+#define ROW_POOL 14
+#define ROW_H 88
+// The gap settingsrow_page leaves between rows, taken here because the rows
+// place themselves rather than being laid out by the page.
+#define ROW_PITCH (ROW_H + 8)
+
+static lv_obj_t *row_thumbs[ROW_POOL];
+static char row_cover_url[ROW_POOL][QOBUZART_URL_MAX];
+static cover_image_t row_images[ROW_POOL];
+static bool row_has_image[ROW_POOL];
+static bool row_art_failed[ROW_POOL];
+// The entry each card in the pool is showing, or -1 for a card showing none.
+static int row_bound[ROW_POOL];
 
 // The token that claims the shared cover slots: only its address matters.
 static const char subsonic_art_owner;
@@ -323,7 +338,7 @@ static void art_poll_cb(lv_timer_t *timer) {
 
 	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
 		int row = slot_owner[slot];
-		if (row < 0 || row >= SUBSONIC_MAX_HELD || !row_thumbs[row]) {
+		if (row < 0 || row >= ROW_POOL || !row_thumbs[row]) {
 			continue;
 		}
 		cover_image_t image;
@@ -356,25 +371,11 @@ static void art_poll_cb(lv_timer_t *timer) {
 }
 
 static void art_request_visible(void) {
-	if (!list_container) {
-		return;
-	}
-
-	int32_t view_top = lv_obj_get_scroll_y(list_container);
-	int32_t view_height = lv_obj_get_height(list_container);
-	int32_t margin = view_height / 2;
-
-	uint32_t children = lv_obj_get_child_count(list_container);
-	for (uint32_t c = 0; c < children && c < SUBSONIC_MAX_HELD; c++) {
-		int row = (int)c;
-		if (!row_thumbs[row] || row_has_image[row] || row_art_failed[row] || !row_cover_url[row][0]) {
-			continue;
-		}
-
-		lv_obj_t *widget = lv_obj_get_child(list_container, (int32_t)c);
-		int32_t y = lv_obj_get_y(widget);
-		int32_t h = lv_obj_get_height(widget);
-		if (y + h < view_top - margin || y > view_top + view_height + margin) {
+	// Every card in the pool is on screen -- that is what the pool is -- so
+	// what needs a picture is simply every card with a cover to ask for.
+	for (int row = 0; row < ROW_POOL; row++) {
+		if (row_bound[row] < 0 || !row_thumbs[row] || row_has_image[row] || row_art_failed[row] ||
+			!row_cover_url[row][0]) {
 			continue;
 		}
 
@@ -406,6 +407,7 @@ static void maybe_load_more(void);
 
 static void list_scrolled_cb(lv_event_t *e) {
 	(void)e;
+	rows_window_update();
 	art_request_visible();
 	maybe_load_more();
 }
@@ -414,12 +416,14 @@ static void art_forget_rows(void) {
 	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
 		art_release_slot(slot);
 	}
-	for (int row = 0; row < SUBSONIC_MAX_HELD; row++) {
-		row_thumbs[row] = NULL;
+	// The cards themselves outlive the list -- they are made once -- so what
+	// goes is what they were wearing, not the cards.
+	for (int row = 0; row < ROW_POOL; row++) {
 		row_cover_url[row][0] = '\0';
 		row_has_image[row] = false;
 		row_art_failed[row] = false;
 		cover_free(&row_images[row]);
+		row_bound[row] = -1;
 	}
 }
 
@@ -427,7 +431,7 @@ static void art_drop_pictures(void) {
 	for (int slot = 0; slot < QOBUZART_SLOTS; slot++) {
 		art_release_slot(slot);
 	}
-	for (int row = 0; row < SUBSONIC_MAX_HELD; row++) {
+	for (int row = 0; row < ROW_POOL; row++) {
 		if (row_thumbs[row] && row_has_image[row]) {
 			lv_image_set_src(row_thumbs[row], &icon_music2);
 			lv_obj_add_style(row_thumbs[row], &theme_style_icon, 0);
@@ -699,7 +703,7 @@ static void row_menu_cb(lv_event_t *e) {
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
 		return;
 	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
+	int index = row_entry((int)(intptr_t)lv_event_get_user_data(e));
 	if (index < 0 || index >= result_count) {
 		return;
 	}
@@ -806,14 +810,41 @@ static const lv_image_dsc_t *quality_icon(const subsonic_song_t *t) {
 	return NULL;
 }
 
-static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index,
-						  const lv_image_dsc_t *quality) {
-	lv_obj_t *row = lv_btn_create(list_container);
-	lv_obj_set_size(row, lv_pct(100), 88);
+// ---------------------------------------------------------------------------
+// The cards
+//
+// The pool is built once and every card in it is filled again as the scroll
+// brings another entry under it. Which entry a card is showing is row_bound[];
+// the callbacks take the card's place in the pool and look the entry up, so
+// the same card can be a song one moment and an album the next.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+	lv_obj_t *row;
+	lv_obj_t *thumb;
+	lv_obj_t *title;
+	lv_obj_t *detail; // the line under the title: the quality badge and the text
+	lv_obj_t *badge;
+	lv_obj_t *text;
+	lv_obj_t *menu;
+} pool_card_t;
+
+static pool_card_t card[ROW_POOL];
+static lv_obj_t *list_body;   // as tall as the list; the cards are placed on it
+static lv_obj_t *list_new_row; // the one row that is not an entry: "new playlist"
+
+// The quality badge and cover a card wears, by its place in the pool.
+static void card_drop_art(int slot);
+
+static void card_make(int slot) {
+	pool_card_t *c = &card[slot];
+
+	lv_obj_t *row = lv_btn_create(list_body);
+	c->row = row;
+	lv_obj_set_size(row, lv_pct(100), ROW_H);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_add_style(row, &theme_style_card_pressed, LV_STATE_PRESSED);
 	theme_card_shape(row, 12);
-
 	lv_obj_set_style_shadow_width(row, 0, 0);
 	lv_obj_set_style_pad_hor(row, 16, 0);
 	lv_obj_set_style_pad_ver(row, 0, 0);
@@ -822,19 +853,17 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_event_bubble(row, true);
-	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+	lv_obj_add_event_cb(row, row_clicked_cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
 
-	if (cover_url && cover_url[0] && index >= 0 && index < SUBSONIC_MAX_HELD) {
-		lv_obj_t *thumb = lv_image_create(row);
-		lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
-		lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
-		lv_image_set_src(thumb, &icon_music2);
-		lv_obj_add_style(thumb, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
-		lv_obj_set_event_bubble(thumb, true);
-		row_thumbs[index] = thumb;
-		snprintf(row_cover_url[index], sizeof(row_cover_url[0]), "%s", cover_url);
-	}
+	lv_obj_t *thumb = lv_image_create(row);
+	c->thumb = thumb;
+	row_thumbs[slot] = thumb;
+	lv_obj_set_size(thumb, ROW_THUMB, ROW_THUMB);
+	lv_image_set_inner_align(thumb, LV_IMAGE_ALIGN_CENTER);
+	lv_image_set_src(thumb, &icon_music2);
+	lv_obj_add_style(thumb, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(thumb, LV_OPA_COVER, 0);
+	lv_obj_set_event_bubble(thumb, true);
 
 	lv_obj_t *texts = lv_obj_create(row);
 	lv_obj_set_flex_grow(texts, 1);
@@ -848,85 +877,288 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 	lv_obj_set_flex_flow(texts, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(texts, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-	lv_obj_t *label = lv_label_create(texts);
-	lv_label_set_text(label, name);
-	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-	lv_obj_set_width(label, lv_pct(100));
-	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_24));
-	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	lv_obj_t *title = lv_label_create(texts);
+	c->title = title;
+	lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+	lv_obj_set_width(title, lv_pct(100));
+	lv_obj_set_height(title, lv_font_get_line_height(&font_ui_24));
+	lv_obj_add_style(title, &theme_style_text, 0);
+	lv_obj_set_style_text_font(title, &font_ui_24, 0);
 
-	// The line under the title: the quality badge first, when there is one,
-	// then the artist and the length. Same line the system player's rows wear.
-	if ((detail && detail[0]) || quality) {
-		lv_obj_t *line = lv_obj_create(texts);
-		lv_obj_set_width(line, lv_pct(100));
-		lv_obj_set_height(line, LV_SIZE_CONTENT);
-		lv_obj_set_style_bg_opa(line, 0, 0);
-		lv_obj_set_style_border_width(line, 0, 0);
-		lv_obj_set_style_radius(line, 0, 0);
-		lv_obj_set_style_pad_all(line, 0, 0);
-		lv_obj_set_style_pad_column(line, 8, 0);
-		lv_obj_set_scrollable(line, false);
-		lv_obj_set_event_bubble(line, true);
-		lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
-		lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_t *detail = lv_obj_create(texts);
+	c->detail = detail;
+	lv_obj_set_width(detail, lv_pct(100));
+	lv_obj_set_height(detail, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(detail, 0, 0);
+	lv_obj_set_style_border_width(detail, 0, 0);
+	lv_obj_set_style_radius(detail, 0, 0);
+	lv_obj_set_style_pad_all(detail, 0, 0);
+	lv_obj_set_style_pad_column(detail, 8, 0);
+	lv_obj_set_scrollable(detail, false);
+	lv_obj_set_event_bubble(detail, true);
+	lv_obj_set_flex_flow(detail, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(detail, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-		if (quality) {
-			lv_obj_t *badge = lv_image_create(line);
-			lv_image_set_src(badge, quality);
-			lv_obj_add_style(badge, &theme_style_icon, 0);
-			// The badge keeps its own colours: gold for hi-res and green for
-			// CD are the whole point of it.
-			lv_obj_set_style_image_recolor_opa(badge, LV_OPA_TRANSP, 0);
-			lv_obj_set_event_bubble(badge, true);
+	lv_obj_t *badge = lv_image_create(detail);
+	c->badge = badge;
+	lv_obj_add_style(badge, &theme_style_icon, 0);
+	// The badge keeps its own colours: gold for hi-res and green for CD are
+	// the whole point of it.
+	lv_obj_set_style_image_recolor_opa(badge, LV_OPA_TRANSP, 0);
+	lv_obj_set_event_bubble(badge, true);
+
+	lv_obj_t *text = lv_label_create(detail);
+	c->text = text;
+	lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+	lv_obj_set_flex_grow(text, 1);
+	lv_obj_set_height(text, lv_font_get_line_height(&font_ui_20));
+	lv_obj_add_style(text, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(text, &font_ui_20, 0);
+
+	lv_obj_t *menu_btn = lv_btn_create(row);
+	c->menu = menu_btn;
+	lv_obj_set_size(menu_btn, 44, 44);
+	lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(menu_btn, 0, 0);
+	lv_obj_set_style_shadow_width(menu_btn, 0, 0);
+	lv_obj_set_style_pad_all(menu_btn, 0, 0);
+	lv_obj_add_event_cb(menu_btn, row_menu_cb, LV_EVENT_CLICKED, (void *)(intptr_t)slot);
+
+	lv_obj_t *dots = lv_image_create(menu_btn);
+	lv_image_set_src(dots, &icon_ellipsis_vertical);
+	lv_obj_add_style(dots, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
+	lv_obj_center(dots);
+
+	row_bound[slot] = -1;
+}
+
+static void new_row_clicked_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	open_new_playlist_cb(e);
+}
+
+// The entry behind a card's place in the pool, or -1 when it is showing
+// nothing. The callbacks ask this rather than trusting a number baked into
+// the card when it was made.
+static int row_entry(int slot) { return (slot >= 0 && slot < ROW_POOL) ? row_bound[slot] : -1; }
+
+// Puts one entry into one card: its name, its line under the name, its badge
+// and its cover. The card is reused, so everything in it is set again and
+// whatever it wore before is dropped first.
+static void card_fill(int slot, int index) {
+	pool_card_t *c = &card[slot];
+	row_bound[slot] = index;
+
+	char detail[400];
+	detail[0] = '\0';
+	const char *name = "";
+	const char *cover = NULL;
+	const lv_image_dsc_t *quality = NULL;
+	bool menu = false;
+
+	switch (result_kind) {
+	case JOB_ALBUM_TRACKS:
+	case JOB_PLAYLIST_TRACKS:
+	case JOB_RANDOM:
+	case JOB_FAV_SONGS:
+	case JOB_SEARCH_SONGS:
+	case JOB_GENRE_SONGS:
+	case JOB_ALL_TRACKS: {
+		const subsonic_song_t *t = &result_songs[index];
+		name = t->title;
+		char length[16];
+		duration_text(t->duration, length, sizeof(length));
+		snprintf(detail, sizeof(detail), "%s%s%s", t->artist, length[0] ? " \xC2\xB7 " : "", length);
+		static char url[QOBUZART_URL_MAX];
+		if (subsonic_cover_url(t->cover_id, ROW_THUMB * 2, url, sizeof(url))) {
+			cover = url;
 		}
-
-		if (detail && detail[0]) {
-			lv_obj_t *sub = lv_label_create(line);
-			lv_label_set_text(sub, detail);
-			lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
-			lv_obj_set_flex_grow(sub, 1);
-			lv_obj_set_height(sub, lv_font_get_line_height(&font_ui_20));
-			lv_obj_add_style(sub, &theme_style_text_dim, 0);
-			lv_obj_set_style_text_font(sub, &font_ui_20, 0);
+		quality = quality_icon(t);
+		menu = true;
+		break;
+	}
+	case JOB_ARTIST_ALBUMS:
+	case JOB_NEWEST:
+	case JOB_ALBUMS:
+	case JOB_FAV_ALBUMS:
+	case JOB_SEARCH_ALBUMS:
+	case JOB_YEAR_ALBUMS:
+	case JOB_FREQUENT: {
+		const subsonic_album_t *a = &result_albums[index];
+		name = a->title;
+		if (a->year > 0) {
+			snprintf(detail, sizeof(detail), "%s \xC2\xB7 %d", a->artist, a->year);
+		} else {
+			snprintf(detail, sizeof(detail), "%s", a->artist);
 		}
+		static char url[QOBUZART_URL_MAX];
+		if (subsonic_cover_url(a->cover_id, ROW_THUMB * 2, url, sizeof(url))) {
+			cover = url;
+		}
+		menu = true;
+		break;
+	}
+	case JOB_ARTISTS:
+	case JOB_FAV_ARTISTS:
+	case JOB_SEARCH_ARTISTS:
+	case JOB_ALBUM_ARTISTS: {
+		const subsonic_artist_t *a = &result_artists[index];
+		name = a->name;
+		char count[48];
+		snprintf(count, sizeof(count), count_text(a->album_count, "%d albums", "%d album"), a->album_count);
+		snprintf(detail, sizeof(detail), "%s", a->album_count > 0 ? count : "");
+		static char url[QOBUZART_URL_MAX];
+		if (subsonic_cover_url(a->cover_id, ROW_THUMB * 2, url, sizeof(url))) {
+			cover = url;
+		}
+		menu = true;
+		break;
+	}
+	case JOB_YEARS: {
+		const subsonic_year_t *y = &result_years[index];
+		static char label[16];
+		snprintf(label, sizeof(label), "%d", y->year);
+		name = label;
+		snprintf(detail, sizeof(detail), count_text(y->album_count, "%d albums", "%d album"), y->album_count);
+		break;
+	}
+	case JOB_GENRES: {
+		const subsonic_genre_t *g = &result_genres[index];
+		name = g->name;
+		snprintf(detail, sizeof(detail), count_text(g->song_count, "%d songs", "%d song"), g->song_count);
+		break;
+	}
+	case JOB_PLAYLISTS: {
+		const subsonic_playlist_t *pl = &result_playlists[index];
+		name = pl->name;
+		snprintf(detail, sizeof(detail), count_text(pl->song_count, "%d songs", "%d song"), pl->song_count);
+		static char url[QOBUZART_URL_MAX];
+		if (subsonic_cover_url(pl->cover_id, ROW_THUMB * 2, url, sizeof(url))) {
+			cover = url;
+		}
+		menu = true;
+		break;
+	}
+	default:
+		break;
 	}
 
-	// Songs can be kept on the card, queued or starred; albums and artists can
-	// be starred. A menu on every row that has something to offer.
-	if (song_list_kind(result_kind) || album_list_kind(result_kind) || artist_list_kind(result_kind) ||
-		playlist_list_kind(result_kind)) {
-		lv_obj_t *menu_btn = lv_btn_create(row);
-		lv_obj_set_size(menu_btn, 44, 44);
-		lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_border_width(menu_btn, 0, 0);
-		lv_obj_set_style_shadow_width(menu_btn, 0, 0);
-		lv_obj_set_style_pad_all(menu_btn, 0, 0);
-		lv_obj_add_event_cb(menu_btn, row_menu_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+	lv_label_set_text(c->title, name);
+	if (detail[0]) {
+		lv_label_set_text(c->text, detail);
+		lv_obj_set_hidden(c->detail, false);
+	} else if (!quality) {
+		lv_obj_set_hidden(c->detail, true);
+	} else {
+		lv_label_set_text(c->text, "");
+		lv_obj_set_hidden(c->detail, false);
+	}
+	lv_image_set_src(c->badge, quality ? quality : &icon_music2);
+	lv_obj_set_hidden(c->badge, !quality);
+	lv_obj_set_hidden(c->menu, !menu);
 
-		lv_obj_t *dots = lv_image_create(menu_btn);
-		lv_image_set_src(dots, &icon_ellipsis_vertical);
-		lv_obj_add_style(dots, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor_opa(dots, LV_OPA_COVER, 0);
-		lv_obj_center(dots);
+	// The picture last, and only after what was on the card before is gone:
+	// a card showing a new entry must not keep the old one's cover.
+	card_drop_art(slot);
+	if (cover && cover[0]) {
+		snprintf(row_cover_url[slot], sizeof(row_cover_url[0]), "%s", cover);
+	}
+	lv_image_set_src(c->thumb, &icon_music2);
+	lv_obj_add_style(c->thumb, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(c->thumb, LV_OPA_COVER, 0);
+	lv_obj_set_style_clip_corner(c->thumb, false, 0);
+	lv_obj_set_style_radius(c->thumb, 0, 0);
+}
+
+static void card_drop_art(int slot) {
+	for (int s = 0; s < QOBUZART_SLOTS; s++) {
+		if (slot_owner[s] == slot) {
+			art_release_slot(s);
+		}
+	}
+	row_cover_url[slot][0] = '\0';
+	row_has_image[slot] = false;
+	row_art_failed[slot] = false;
+	cover_free(&row_images[slot]);
+}
+
+// Brings the cards under the entries the reader can see, and no others. Runs
+// on every scroll and after every page that arrives.
+static void rows_window_update(void) {
+	if (!list_body) {
+		return;
+	}
+	int count = result_count;
+	if (count <= 0) {
+		for (int s = 0; s < ROW_POOL; s++) {
+			row_bound[s] = -1;
+			lv_obj_set_hidden(card[s].row, true);
+		}
+		return;
 	}
 
-	return row;
+	// The row that makes a playlist takes the first place when it is up, and
+	// the entries are drawn under it.
+	int head = (list_new_row && !lv_obj_is_hidden(list_new_row)) ? 1 : 0;
+	int32_t view_top = lv_obj_get_scroll_y(list_container);
+	int32_t view_h = lv_obj_get_height(list_container);
+	if (view_h <= 0) {
+		// Before the page has been laid out it has no height yet, and a
+		// window of no height is two rows on a screen that holds eight.
+		lv_obj_update_layout(list_container);
+		view_h = lv_obj_get_height(list_container);
+	}
+	if (view_h <= 0) {
+		view_h = 600;
+	}
+	int first = (int)((view_top - ROW_PITCH) / ROW_PITCH) - head;
+	if (first < 0) {
+		first = 0;
+	}
+	int last = (int)((view_top + view_h + ROW_PITCH) / ROW_PITCH) + 1 - head;
+	if (last > count) {
+		last = count;
+	}
+	if (last - first > ROW_POOL) {
+		last = first + ROW_POOL;
+	}
+
+	for (int i = first; i < last; i++) {
+		int slot = i % ROW_POOL;
+		if (row_bound[slot] != i) {
+			card_fill(slot, i);
+		}
+		lv_obj_set_pos(card[slot].row, 0, (i + head) * ROW_PITCH);
+		lv_obj_set_hidden(card[slot].row, false);
+	}
+	for (int s = 0; s < ROW_POOL; s++) {
+		if (row_bound[s] < first || row_bound[s] >= last) {
+			row_bound[s] = -1;
+			lv_obj_set_hidden(card[s].row, true);
+		}
+	}
 }
 
 static void fill_list(int from) {
 	if (from == 0) {
 		art_forget_rows();
-		lv_obj_clean(list_container);
+		for (int s = 0; s < ROW_POOL; s++) {
+			row_bound[s] = -1;
+		}
 	}
 	list_kind = result_kind;
 
-	// The line that makes a playlist, at the top of the list of them. It is
-	// not a result, so it is not in the arrays and holds no index in them.
-	if (from == 0 && result_kind == JOB_PLAYLISTS && !playlist_pick_mode) {
-		make_row(tr("new_playlist"), "", NULL, -1, NULL);
-	}
+	// The line that makes a playlist, above the list of them. It is not an
+	// entry and holds no place in the pool: it is made once and shown when
+	// this is the list of playlists.
+	bool want_new = result_kind == JOB_PLAYLISTS && !playlist_pick_mode;
+	lv_obj_set_hidden(list_new_row, !want_new);
+	lv_obj_set_pos(list_new_row, 0, 0);
+	lv_obj_set_height(list_body, (result_count + (want_new ? 1 : 0)) * ROW_PITCH - 8);
+
 	list_tabs_update();
 	// The play button is for the lists whose rows are the tracks it would
 	// deal: an album list has to ask the server for each record's first.
@@ -937,104 +1169,25 @@ static void fill_list(int from) {
 	lv_obj_set_hidden(list_play_btn, !want_play);
 	lv_obj_set_hidden(list_sort_btn, !want_sort);
 
-	for (int i = from; i < result_count; i++) {
-		char detail[400];
-
-		switch (result_kind) {
-		case JOB_ALBUM_TRACKS:
-		case JOB_PLAYLIST_TRACKS:
-		case JOB_RANDOM:
-		case JOB_FAV_SONGS:
-		case JOB_SEARCH_SONGS:
-		case JOB_GENRE_SONGS:
-		case JOB_ALL_TRACKS: {
-			const subsonic_song_t *t = &result_songs[i];
-			char length[16];
-			duration_text(t->duration, length, sizeof(length));
-			snprintf(detail, sizeof(detail), "%s%s%s", t->artist, length[0] ? " \xC2\xB7 " : "", length);
-			char cover[QOBUZART_URL_MAX];
-			if (!subsonic_cover_url(t->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
-				cover[0] = '\0';
-			}
-			make_row(t->title, detail, cover, i, quality_icon(t));
-			break;
-		}
-		case JOB_ARTIST_ALBUMS:
-		case JOB_NEWEST:
-		case JOB_ALBUMS:
-		case JOB_FAV_ALBUMS:
-		case JOB_SEARCH_ALBUMS:
-		case JOB_YEAR_ALBUMS:
-		case JOB_FREQUENT: {
-			const subsonic_album_t *a = &result_albums[i];
-			if (a->year > 0) {
-				snprintf(detail, sizeof(detail), "%s \xC2\xB7 %d", a->artist, a->year);
-			} else {
-				snprintf(detail, sizeof(detail), "%s", a->artist);
-			}
-			char cover[QOBUZART_URL_MAX];
-			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
-				cover[0] = '\0';
-			}
-			make_row(a->title, detail, cover, i, NULL);
-			break;
-		}
-		case JOB_ARTISTS:
-		case JOB_FAV_ARTISTS:
-		case JOB_SEARCH_ARTISTS:
-		case JOB_ALBUM_ARTISTS: {
-			const subsonic_artist_t *a = &result_artists[i];
-			char count[48];
-			snprintf(count, sizeof(count), count_text(a->album_count, "%d albums", "%d album"), a->album_count);
-			char cover[QOBUZART_URL_MAX];
-			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
-				cover[0] = '\0';
-			}
-			make_row(a->name, a->album_count > 0 ? count : "", cover, i, NULL);
-			break;
-		}
-		case JOB_YEARS: {
-			const subsonic_year_t *y = &result_years[i];
-			char count[64];
-			snprintf(count, sizeof(count), count_text(y->album_count, "%d albums", "%d album"), y->album_count);
-			char label[16];
-			snprintf(label, sizeof(label), "%d", y->year);
-			make_row(label, count, NULL, i, NULL);
-			break;
-		}
-		case JOB_GENRES: {
-			const subsonic_genre_t *g = &result_genres[i];
-			char count[64];
-			snprintf(count, sizeof(count), count_text(g->song_count, "%d songs", "%d song"), g->song_count);
-			make_row(g->name, count, NULL, i, NULL);
-			break;
-		}
-		case JOB_PLAYLISTS: {
-			const subsonic_playlist_t *p = &result_playlists[i];
-			char count[48];
-			snprintf(count, sizeof(count), count_text(p->song_count, "%d songs", "%d song"), p->song_count);
-			char cover[QOBUZART_URL_MAX];
-			if (!subsonic_cover_url(p->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
-				cover[0] = '\0';
-			}
-			make_row(p->name, count, cover, i, NULL);
-			break;
-		}
-		default:
-			break;
-		}
+	// The buttons are packed against the corner: one hidden must not leave a
+	// hole the heading still has to clear. The search is always at the
+	// corner, then whichever of the others this list wears.
+	int slots = 1;
+	if (want_sort) {
+		corner_place(list_sort_btn, list_cfg, slots++);
 	}
-
-	lv_obj_update_layout(list_container);
-	art_request_visible();
+	if (want_play) {
+		corner_place(list_play_btn, list_cfg, slots++);
+	}
 
 	lv_obj_set_hidden(list_empty, result_count != 0);
 	lv_label_set_text(list_title, result_title);
 	// The heading was measured for "Subsonic" and the corner of a home page;
 	// this list has its own name and its own buttons, and a heading that ends
 	// in an ellipsis tells the reader nothing.
-	int slots = 1 + (want_play ? 1 : 0) + (want_sort ? 1 : 0);
 	settingsrow_title_corner_slots(list_title, list_cfg, slots);
+
+	rows_window_update();
 }
 
 // ---------------------------------------------------------------------------
@@ -1888,16 +2041,11 @@ static void row_clicked_cb(lv_event_t *e) {
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
 		return;
 	}
-	int index = (int)(intptr_t)lv_event_get_user_data(e);
-	if (index < 0) {
-		// The one row that is not a row of results: the "new playlist" line
-		// at the top of the playlists.
-		if (list_kind == JOB_PLAYLISTS && !playlist_pick_mode) {
-			open_new_playlist_cb(NULL);
-		}
-		return;
-	}
-	if (index >= result_count) {
+	// The card's place in the pool is what the tap carries; the entry it is
+	// showing is asked for, because the same card is one row one moment and
+	// another the next.
+	int index = row_entry((int)(intptr_t)lv_event_get_user_data(e));
+	if (index < 0 || index >= result_count) {
 		return;
 	}
 
@@ -2355,6 +2503,16 @@ static void update_corner_buttons(void) {
 // the ZERO drawing of the same thing, one of the two showing according to the
 // theme. Same two pictures the system player's own lists wear, so the pages
 // are read as one thing.
+// Puts a corner button in its place in the strip, right to left from the
+// corner. The strip is packed by whoever decides which of them are showing,
+// so that a hidden one leaves no hole for the heading to clear.
+static void corner_place(lv_obj_t *button, gui_config_t *cfg, int slot) {
+	if (!button) {
+		return;
+	}
+	lv_obj_align(button, LV_ALIGN_TOP_RIGHT, -cfg->padding - slot * (56 + 6), cfg->padding + cfg->top_bar_height);
+}
+
 static void corner_skin(lv_obj_t *button) {
 	if (!button || lv_obj_get_child_count(button) < 2) {
 		return;
@@ -3066,6 +3224,42 @@ static void build_list_page(gui_config_t *cfg) {
 	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, list_top + 100);
 	lv_obj_set_hidden(list_empty, true);
 
+	// As tall as the longest list, with the cards placed on it: the page
+	// scrolls this rather than laying rows out one after another, which is
+	// what lets a hundred rows be drawn with fourteen cards.
+	list_body = lv_obj_create(list_container);
+	lv_obj_set_width(list_body, lv_pct(100));
+	lv_obj_set_height(list_body, 0);
+	lv_obj_set_style_bg_opa(list_body, 0, 0);
+	lv_obj_set_style_border_width(list_body, 0, 0);
+	lv_obj_set_style_radius(list_body, 0, 0);
+	lv_obj_set_style_pad_all(list_body, 0, 0);
+	lv_obj_set_scrollable(list_body, false);
+	lv_obj_set_event_bubble(list_body, true);
+	for (int slot = 0; slot < ROW_POOL; slot++) {
+		card_make(slot);
+		lv_obj_set_hidden(card[slot].row, true);
+	}
+
+	// The one row that is not an entry: the line that makes a playlist. It is
+	// made here once and shown at the top when this is the list of playlists,
+	// rather than being a card that would have to be kept out of the pool.
+	list_new_row = lv_btn_create(list_body);
+	lv_obj_set_size(list_new_row, lv_pct(100), ROW_H);
+	lv_obj_add_style(list_new_row, &theme_style_card, 0);
+	lv_obj_add_style(list_new_row, &theme_style_card_pressed, LV_STATE_PRESSED);
+	theme_card_shape(list_new_row, 12);
+	lv_obj_set_style_shadow_width(list_new_row, 0, 0);
+	lv_obj_set_style_pad_hor(list_new_row, 16, 0);
+	lv_obj_set_scrollable(list_new_row, false);
+	lv_obj_set_event_bubble(list_new_row, true);
+	lv_obj_add_event_cb(list_new_row, new_row_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *new_label = lv_label_create(list_new_row);
+	lv_label_set_text(new_label, tr("new_playlist"));
+	lv_obj_add_style(new_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(new_label, &font_ui_24, 0);
+	lv_obj_set_hidden(list_new_row, true);
+
 	lv_obj_add_event_cb(list_container, list_scrolled_cb, LV_EVENT_SCROLL, NULL);
 	switcher_attach_back_gesture(list_screen);
 	switcher_set_back_guard(list_screen, list_back_guard);
@@ -3092,6 +3286,7 @@ static void download_done(bool ok, const char *path) {
 	(void)path;
 	gui_post(download_done_async, (void *)(intptr_t)ok);
 }
+
 
 
 
