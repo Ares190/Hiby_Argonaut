@@ -88,10 +88,23 @@ bool subsoniccache_owns(const char *path);
 const char *subsoniccache_dir(void);
 
 // Writes beside the track what the API knows and the file does not: title,
-// artist, album (in `<file>.tags`) and the cover (in `<stem>.jpg`).
+// artist, album and whether the account has it starred (in `<file>.tags`) and
+// the cover (in `<stem>.jpg`).
 void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const char *title, const char *artist,
 								  const char *album, const char *album_id, int track_number, const char *cover_url,
-								  const char *song_id);
+								  const char *song_id, bool starred);
+
+// One field of the sidecar, by name. False when the path is not from this
+// cache or the field is not there.
+bool subsoniccache_tag(const char *path, const char *key, char *out, size_t size);
+
+// Whether the account has the track starred, read back from the sidecar. The
+// star on the player is drawn from this rather than asked of the server.
+bool subsoniccache_is_starred(const char *path);
+
+// Records a new answer for it, so the star stays right after a toggle without
+// the server being asked again.
+void subsoniccache_set_starred(const char *path, bool starred);
 
 // The key read back from a cache path, 0 if the path is not from this cache.
 subsonic_key_t subsoniccache_key_from_path(const char *path);

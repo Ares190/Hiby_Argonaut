@@ -47,6 +47,10 @@ typedef struct {
 	int bitrate; // kbps, 0 when the server did not say
 	long long size;
 	char suffix[8]; // flac, mp3, ... as reported by the server
+	// Whether the account has this track starred. The server says so on the
+	// track itself -- the date it was starred, and nothing when it was not --
+	// so this costs no request of its own.
+	bool starred;
 } subsonic_song_t;
 
 typedef struct {

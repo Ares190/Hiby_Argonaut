@@ -497,6 +497,11 @@ static void read_song(const json_doc_t *doc, int obj, const subsonic_album_t *al
 	s->bitrate = (int)json_obj_long(doc, obj, "bitRate", 0);
 	s->size = json_obj_llong(doc, obj, "size", 0);
 	json_obj_str(doc, obj, "suffix", s->suffix, sizeof(s->suffix));
+
+	// The date the account starred this, which is the server's way of saying
+	// that it did. Absent on everything else.
+	char starred[32] = "";
+	s->starred = json_obj_str(doc, obj, "starred", starred, sizeof(starred)) && starred[0];
 }
 
 static void read_album(const json_doc_t *doc, int obj, subsonic_album_t *a) {

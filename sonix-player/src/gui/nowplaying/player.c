@@ -55,6 +55,8 @@
 #include "src/system/streaming/podcaststate.h"
 #include "src/system/streaming/qobuzcache.h"
 #include "src/system/streaming/qobuzsync.h"
+#include "src/system/streaming/subsonic.h"
+#include "src/system/streaming/subsoniccache.h"
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
 #include "src/system/core/utils.h"
@@ -3783,6 +3785,57 @@ static void update_qobuz_badge(void) {
 	}
 }
 
+// A Subsonic track: what is playing, and the id the server knows it by.
+// False for everything else, including a file the player downloaded and that
+// is now on the card -- that one is the card's, and its star is the system's.
+static bool current_subsonic_track(char *id_out, size_t size) {
+	if (id_out && size) {
+		id_out[0] = '\0';
+	}
+	device_state_t state;
+	device_state_get(&state);
+	if (!state.current_file[0] || !subsoniccache_owns(state.current_file)) {
+		return false;
+	}
+	return subsoniccache_song_id(state.current_file, id_out, size);
+}
+
+// Marking a track on the server talks to the network, so it cannot run on the
+// GUI thread. One short-lived thread per tap, the way the scrobble is sent.
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	char path[512];
+	bool want;
+} subsonic_star_job_t;
+
+static void *subsonic_star_main(void *arg) {
+	subsonic_star_job_t *job = arg;
+	if (!subsonic_set_star(SUBSONIC_STAR_SONG, job->id, job->want)) {
+		// The account did not take it: put the mark back where it was, so the
+		// star is not showing something the server does not have.
+		subsoniccache_set_starred(job->path, !job->want);
+		gui_post(fav_refresh_async, NULL);
+	}
+	free(job);
+	return NULL;
+}
+
+static void subsonic_star_async(const char *path, const char *id, bool want) {
+	subsonic_star_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	snprintf(job->id, sizeof(job->id), "%s", id);
+	snprintf(job->path, sizeof(job->path), "%s", path);
+	job->want = want;
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, subsonic_star_main, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		free(job);
+	}
+}
+
 // Repaints the star from the database: filled yellow when the loaded track
 // is a favourite, quiet outline otherwise.
 static void update_fav_button(void) {
@@ -3798,6 +3851,7 @@ static void update_fav_button(void) {
 	long qobuz_id = 0;
 	long tidal_id = 0;
 	long long feed_id = 0;
+	char subsonic_id[SUBSONIC_ID_MAX];
 	if (radio_current_station(&station)) {
 		starred = radio_fav_contains(station.uuid);
 	} else if (podcast_current_feed(&feed_id, NULL)) {
@@ -3815,6 +3869,14 @@ static void update_fav_button(void) {
 	} else if ((tidal_id = current_tidal_track()) > 0) {
 		starred = tidalsync_is_favorite(tidal_id);
 		tidalsync_favorites_refresh(tidal_favorites_changed);
+	} else if (current_subsonic_track(subsonic_id, sizeof(subsonic_id))) {
+		// A Subsonic track: the star reports what the account says, not what
+		// is in the local database -- the same question the Qobuz star asks.
+		// The answer came with the track and is kept beside it, so there is
+		// nothing to ask for here.
+		device_state_t state;
+		device_state_get(&state);
+		starred = subsoniccache_is_starred(state.current_file);
 	} else {
 		// device_state, not audio_get_current_file(): the star is drawn from
 		// one source and toggled from another, and when the two disagreed the
@@ -3917,6 +3979,18 @@ static void fav_btn_event_cb(lv_event_t *e) {
 	if (tidal_id > 0) {
 		bool want = !tidalsync_is_favorite(tidal_id);
 		tidalsync_favorite_toggle(tidal_id, want, tidal_fav_done, NULL);
+		update_fav_button();
+		return;
+	}
+
+	// A Subsonic track goes into the account's favourites, for the same reason
+	// a Qobuz one does: the file here is a cache entry that will be gone twenty
+	// tracks from now, and the list is the one every other device reads.
+	char subsonic_id[SUBSONIC_ID_MAX];
+	if (current_subsonic_track(subsonic_id, sizeof(subsonic_id))) {
+		bool want = !subsoniccache_is_starred(state.current_file);
+		subsoniccache_set_starred(state.current_file, want); // so it shows at once
+		subsonic_star_async(state.current_file, subsonic_id, want);
 		update_fav_button();
 		return;
 	}

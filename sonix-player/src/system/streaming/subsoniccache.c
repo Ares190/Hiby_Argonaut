@@ -505,6 +505,86 @@ bool subsoniccache_album_id(const char *path, char *out, size_t size) {
 	return read_tag(path, "album_id", out, size);
 }
 
+bool subsoniccache_tag(const char *path, const char *key, char *out, size_t size) {
+	if (!subsoniccache_owns(path) || !key || !out || size == 0) {
+		if (out && size) {
+			out[0] = '\0';
+		}
+		return false;
+	}
+	return read_tag(path, key, out, size);
+}
+
+bool subsoniccache_is_starred(const char *path) {
+	char value[8] = "";
+	return subsoniccache_tag(path, "starred", value, sizeof(value)) && value[0] == '1';
+}
+
+// The sidecar is a small list of `key=value` lines; this one line is rewritten
+// in place, because the star changes long after the track was first prepared.
+void subsoniccache_set_starred(const char *path, bool starred) {
+	if (!subsoniccache_owns(path)) {
+		return;
+	}
+
+	char tags[544];
+	snprintf(tags, sizeof(tags), "%.500s.tags", path);
+
+	FILE *f = fopen(tags, "r");
+	if (!f) {
+		return;
+	}
+	char text[2048];
+	size_t len = fread(text, 1, sizeof(text) - 1, f);
+	fclose(f);
+	text[len] = '\0';
+
+	char out[2048];
+	size_t used = 0;
+	bool wrote = false;
+	for (char *line = text; line && *line;) {
+		char *eol = strchr(line, '\n');
+		size_t line_len = eol ? (size_t)(eol - line) : strlen(line);
+		bool is_starred = line_len >= 8 && strncmp(line, "starred=", 8) == 0;
+		if (is_starred) {
+			// The one line rewritten, and only once: a file that somehow has
+			// it twice keeps the first and loses the second.
+			if (!wrote) {
+				int n = snprintf(out + used, sizeof(out) - used, "starred=%d\n", starred ? 1 : 0);
+				if (n > 0 && (size_t)n < sizeof(out) - used) {
+					used += (size_t)n;
+				}
+				wrote = true;
+			}
+			line = eol ? eol + 1 : NULL;
+			continue;
+		}
+		int n = snprintf(out + used, sizeof(out) - used, "%.*s\n", (int)line_len, line);
+		if (n > 0 && (size_t)n < sizeof(out) - used) {
+			used += (size_t)n;
+		}
+		line = eol ? eol + 1 : NULL;
+	}
+	if (!wrote) {
+		int n = snprintf(out + used, sizeof(out) - used, "starred=%d\n", starred ? 1 : 0);
+		if (n > 0 && (size_t)n < sizeof(out) - used) {
+			used += (size_t)n;
+		}
+	}
+
+	char tmp[560];
+	snprintf(tmp, sizeof(tmp), "%s.tmp", tags);
+	FILE *w = fopen(tmp, "w");
+	if (!w) {
+		return;
+	}
+	fwrite(out, 1, used, w);
+	fclose(w);
+	if (rename(tmp, tags) != 0) {
+		remove(tmp);
+	}
+}
+
 bool subsoniccache_song_id(const char *path, char *out, size_t size) {
 	if (!subsoniccache_owns(path)) {
 		if (out && size) {
@@ -872,7 +952,7 @@ bool subsoniccache_start(subsonic_key_t key, const char *suffix, const char *url
 
 void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const char *title, const char *artist,
 								  const char *album, const char *album_id, int track_number, const char *cover_url,
-								  const char *song_id) {
+								  const char *song_id, bool starred) {
 	if (!subsoniccache_ready()) {
 		return;
 	}
@@ -896,6 +976,7 @@ void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const 
 		fprintf(f, "album_id=%s\n", album_id ? album_id : "");
 		fprintf(f, "track=%d\n", track_number);
 		fprintf(f, "subsonic_id=%s\n", song_id ? song_id : "");
+		fprintf(f, "starred=%d\n", starred ? 1 : 0);
 		fclose(f);
 		if (rename(tags_tmp, tags) != 0) {
 			remove(tags_tmp);

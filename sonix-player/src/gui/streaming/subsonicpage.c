@@ -1228,7 +1228,7 @@ static void enqueue_track(int index) {
 		return;
 	}
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, NULL, song->id);
+								 song->album_id, song->track, NULL, song->id, song->starred);
 	char *copy = strdup(path);
 	if (!copy) {
 		snprintf(result_error, sizeof(result_error), "%s", tr("out_of_memory"));
@@ -1451,7 +1451,7 @@ static void do_play(int index, bool shuffled) {
 	subsonic_cover_url(song->cover_id, 0, cover, sizeof(cover));
 
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, NULL, song->id);
+								 song->album_id, song->track, NULL, song->id, song->starred);
 
 	static char paths[SUBSONIC_MAX_HELD][512];
 	static const char *path_ptr[SUBSONIC_MAX_HELD];
@@ -1498,13 +1498,13 @@ static void do_play(int index, bool shuffled) {
 		}
 		const subsonic_song_t *t = &queued_songs[i];
 		subsoniccache_write_sidecars(subsoniccache_key(t->id), t->suffix, t->title, t->artist, t->album, t->album_id,
-									 t->track, NULL, t->id);
+									 t->track, NULL, t->id, t->starred);
 	}
 
 	device_state_play_list(path_ptr, queued_count, start);
 
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, cover, song->id);
+								 song->album_id, song->track, cover, song->id, song->starred);
 
 	gui_post(play_started_async, NULL);
 	prefetch_submit(start);
@@ -3054,6 +3054,7 @@ static void download_done(bool ok, const char *path) {
 	(void)path;
 	gui_post(download_done_async, (void *)(intptr_t)ok);
 }
+
 
 
 
