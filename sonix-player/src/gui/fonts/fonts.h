@@ -87,6 +87,12 @@ const char *fonts_user_face(void);
 // Cyrillic still draws a Russian name, in the other hand.
 bool fonts_set_user_face(const char *path);
 
+// The card root the reader's own faces live under, and the folder itself
+// (`<root>/Fonts`). Set the root once at startup, before fonts_init().
+void fonts_set_user_dir(const char *dir);
+const char *fonts_user_dir(void);
+void fonts_user_folder(char *out, size_t size);
+
 // Called after every such switch, for a page that worked something out from a
 // font when it was built and has to work it out again.
 void fonts_register_change(void (*cb)(void));

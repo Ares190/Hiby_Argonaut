@@ -6,6 +6,16 @@
 
 #include "lvgl/lvgl.h"
 
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/gui/shell/popover.h"
+#include "src/gui/shell/toast.h"
+#include "src/system/core/config.h"
+#include "src/gui/fonts/fonts.h"
+
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
@@ -66,6 +76,66 @@ static void refresh_text_size_pills(void) {
 }
 
 // Applied at once, on every page: see fonts_set_large_text().
+// ---------------------------------------------------------------------------
+// The reader's own faces
+//
+// Everything in <card>/Fonts is offered and the one chosen is put at the head
+// of every chain, with the face the firmware ships behind it for whatever it
+// has not got. The name, not the path, is what is saved: the card may be
+// mounted somewhere else tomorrow and the answer is still right.
+// ---------------------------------------------------------------------------
+
+#define FONT_CHOICES_MAX 7
+
+static char font_names[FONT_CHOICES_MAX][96];
+static int font_count;
+static popover_item_t font_items[FONT_CHOICES_MAX];
+
+static void font_picked(void *user) {
+	int at = (int)(intptr_t)user;
+	const char *want = at < 0 ? "" : font_names[at];
+	if (!fonts_set_user_face(at < 0 ? NULL : font_names[at])) {
+		toast_error("appearance_font_failed");
+		return;
+	}
+	config_set("ui", "font", want);
+	config_save();
+	fprintf(stderr, "fonts: chosen %s\\n", want[0] ? want : "the shipped face");
+}
+
+static void font_scan(void) {
+	char dir[512];
+	fonts_user_folder(dir, sizeof(dir));
+
+	font_count = 0;
+	DIR *d = opendir(dir);
+	if (!d) {
+		return;
+	}
+	struct dirent *entry;
+	while ((entry = readdir(d)) != NULL && font_count < FONT_CHOICES_MAX - 1) {
+		const char *name = entry->d_name;
+		size_t len = strlen(name);
+		if (len < 5 || (strcasecmp(name + len - 4, ".ttf") != 0 && strcasecmp(name + len - 4, ".otf") != 0)) {
+			continue;
+		}
+		snprintf(font_names[font_count], sizeof(font_names[0]), "%s", name);
+		font_count++;
+	}
+	closedir(d);
+}
+
+static void font_row_cb(lv_event_t *e) {
+	font_scan();
+	int n = 0;
+	font_items[n++] = (popover_item_t){"appearance_font_default", font_picked, (void *)(intptr_t)-1, !fonts_user_face()[0]};
+	for (int i = 0; i < font_count && n < FONT_CHOICES_MAX; i++) {
+		font_items[n++] = (popover_item_t){font_names[i], font_picked, (void *)(intptr_t)i,
+										   strcmp(fonts_user_face(), font_names[i]) == 0};
+	}
+	popover_show(lv_event_get_current_target(e), font_items, n);
+}
+
 static void text_size_cb(lv_event_t *e) {
 	if (switcher_back_drag_active()) {
 		return;
@@ -330,6 +400,11 @@ void appearance_init(gui_config_t *cfg) {
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.
 	lv_obj_t *text_size_pills;
+	// The face the interface is drawn in, when the reader has put some on the
+	// card. Offered at any time, even to an empty folder: the row is where
+	// the fonts will be found.
+	settingsrow_add(container, "appearance_font", NULL, font_row_cb, NULL);
+
 	settingsrow_pills(container, "appearance_text_size", &text_size_pills);
 	text_size_pill[FONTS_TEXT_NORMAL] =
 		settingsrow_pill(text_size_pills, "appearance_text_normal", FONTS_TEXT_NORMAL, text_size_cb);

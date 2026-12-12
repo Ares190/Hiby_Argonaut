@@ -1981,6 +1981,8 @@ int main(int argc, char **argv) {
 	// interface points at is filled in here, from /usr/resource/sonix/fonts through
 	// FreeType -- the stock player's own mechanism. Without default.otf there
 	// is no drawing so much as an error message, so that is fatal.
+	// Where the reader keeps their own faces, before any of them is opened.
+	fonts_set_user_dir(storage_sd_root());
 	if (!fonts_init()) {
 #ifdef HOST_BUILD
 		fprintf(stderr, "fonts: no default.otf in usr/resource/sonix/fonts or assets/fonts --\n"

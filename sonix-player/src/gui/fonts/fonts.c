@@ -242,6 +242,39 @@ static char user_file[512];
 
 const char *fonts_user_face(void) { return user_file; }
 
+// Where the reader keeps their own faces: `<card>/Fonts`. Set from the card
+// root before fonts_init(), which is what turns the name in the settings into
+// a file to open.
+static char user_dir[512];
+
+void fonts_set_user_dir(const char *dir) { snprintf(user_dir, sizeof(user_dir), "%s", dir ? dir : ""); }
+const char *fonts_user_dir(void) { return user_dir; }
+
+// The folder itself, for the page that lists what is in it.
+void fonts_user_folder(char *out, size_t size) {
+	snprintf(out, size, "%s/Fonts", user_dir);
+}
+
+// The name in the settings, opened through the folder the reader keeps them
+// in. A name on its own is what is saved, so the card may be mounted
+// somewhere else tomorrow and the answer is still right.
+static void user_face_resolve(const char *name) {
+	user_file[0] = '\0';
+	if (!name || !name[0]) {
+		return;
+	}
+	// A whole path stands on its own -- the folder the reader keeps their
+	// faces in is only needed to find a bare name.
+	if (strchr(name, '/')) {
+		snprintf(user_file, sizeof(user_file), "%s", name);
+		return;
+	}
+	if (!user_dir[0]) {
+		return;
+	}
+	snprintf(user_file, sizeof(user_file), "%s/Fonts/%s", user_dir, name);
+}
+
 static lv_font_t *open_chain(const ui_font_t *ui, int size) {
 	// The face this size draws from. The bold heading font uses the bold
 	// file when the firmware has one; the regular stands in otherwise,
@@ -366,6 +399,10 @@ bool fonts_init(void) {
 		fprintf(stderr, "fonts: no default.ttf or default.otf in %s or %s\n", FONT_DIR, FONT_DIR_FALLBACK);
 		return false;
 	}
+
+	// The face the reader picked, if they picked one. Resolved through the
+	// folder they keep them in rather than stored as a path.
+	user_face_resolve(config_get("ui", "font", ""));
 
 	large_text = config_get_int("ui", "text_size", FONTS_TEXT_NORMAL) == FONTS_TEXT_LARGE;
 	if (!build_set(large_text)) {
