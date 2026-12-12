@@ -455,6 +455,13 @@ bool subsonic_login(const char *url, const char *user, const char *password) {
 
 // A song inside an album does not repeat the album's own fields; the album is
 // read once and handed to every song, as qobuz.c does.
+// The date the account starred something, which is the server's way of saying
+// that it did. Absent on everything it has not.
+static bool read_starred(const json_doc_t *doc, int obj) {
+	char value[32] = "";
+	return json_obj_str(doc, obj, "starred", value, sizeof(value)) && value[0];
+}
+
 static void read_song(const json_doc_t *doc, int obj, const subsonic_album_t *album_hint, subsonic_song_t *s) {
 	memset(s, 0, sizeof(*s));
 	if (obj < 0) {
@@ -498,10 +505,7 @@ static void read_song(const json_doc_t *doc, int obj, const subsonic_album_t *al
 	s->size = json_obj_llong(doc, obj, "size", 0);
 	json_obj_str(doc, obj, "suffix", s->suffix, sizeof(s->suffix));
 
-	// The date the account starred this, which is the server's way of saying
-	// that it did. Absent on everything else.
-	char starred[32] = "";
-	s->starred = json_obj_str(doc, obj, "starred", starred, sizeof(starred)) && starred[0];
+	s->starred = read_starred(doc, obj);
 }
 
 static void read_album(const json_doc_t *doc, int obj, subsonic_album_t *a) {
@@ -527,6 +531,7 @@ static void read_album(const json_doc_t *doc, int obj, subsonic_album_t *a) {
 	a->year = (int)json_obj_long(doc, obj, "year", 0);
 	a->song_count = (int)json_obj_long(doc, obj, "songCount", 0);
 	a->duration = (int)json_obj_long(doc, obj, "duration", 0);
+	a->starred = read_starred(doc, obj);
 }
 
 static void read_artist(const json_doc_t *doc, int obj, subsonic_artist_t *a) {
@@ -541,6 +546,7 @@ static void read_artist(const json_doc_t *doc, int obj, subsonic_artist_t *a) {
 		json_obj_str(doc, obj, "artistImageUrl", a->cover_id, sizeof(a->cover_id));
 	}
 	a->album_count = (int)json_obj_long(doc, obj, "albumCount", 0);
+	a->starred = read_starred(doc, obj);
 }
 
 static void read_playlist(const json_doc_t *doc, int obj, subsonic_playlist_t *p) {

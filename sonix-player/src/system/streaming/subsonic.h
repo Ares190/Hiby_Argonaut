@@ -62,6 +62,8 @@ typedef struct {
 	int year;
 	int song_count;
 	int duration;
+	// Whether the account has it starred, as on a track.
+	bool starred;
 } subsonic_album_t;
 
 typedef struct {
@@ -69,6 +71,7 @@ typedef struct {
 	char name[SUBSONIC_TEXT_MAX];
 	char cover_id[SUBSONIC_ID_MAX];
 	int album_count;
+	bool starred; // whether the account has it starred
 } subsonic_artist_t;
 
 typedef struct {

@@ -134,6 +134,8 @@ static int result_from;
 static job_kind_t result_kind;
 static job_kind_t done_kind; // what the GUI callback is about
 static bool done_star_removed;
+static int done_star_index; // ...and which row it starred, to keep its answer
+static subsonic_star_kind_t done_star_kind;
 static char result_error[256];
 static char result_title[SUBSONIC_TEXT_MAX];
 
@@ -578,7 +580,12 @@ static void do_star(void *user) {
 	job_t job = {0};
 	job.kind = JOB_STAR;
 	job.flag = menu_star_value;
+	job.index = menu_index;
 
+	// Every list that wears the row menu has to be named here. A list that is
+	// left out falls through to the end and the tap silently does nothing,
+	// which is how "add to favourites" came to do nothing at all on the lists
+	// the newer sections open.
 	switch (menu_list_kind) {
 	case JOB_FAV_SONGS:
 	case JOB_ALBUM_TRACKS:
@@ -586,6 +593,7 @@ static void do_star(void *user) {
 	case JOB_RANDOM:
 	case JOB_SEARCH_SONGS:
 	case JOB_GENRE_SONGS:
+	case JOB_ALL_TRACKS:
 		job.star_kind = SUBSONIC_STAR_SONG;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", menu_song.id);
 		break;
@@ -594,12 +602,15 @@ static void do_star(void *user) {
 	case JOB_NEWEST:
 	case JOB_ALBUMS:
 	case JOB_SEARCH_ALBUMS:
+	case JOB_YEAR_ALBUMS:
+	case JOB_FREQUENT:
 		job.star_kind = SUBSONIC_STAR_ALBUM;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_albums[menu_index].id);
 		break;
 	case JOB_FAV_ARTISTS:
 	case JOB_ARTISTS:
 	case JOB_SEARCH_ARTISTS:
+	case JOB_ALBUM_ARTISTS:
 		job.star_kind = SUBSONIC_STAR_ARTIST;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_artists[menu_index].id);
 		break;
@@ -699,6 +710,11 @@ static void row_menu_cb(lv_event_t *e) {
 	if (song_list_kind(list_kind)) {
 		menu_song = result_songs[index];
 
+		// What the tap will do, taken from what the server says about this
+		// very track rather than from which list it is standing in: a track
+		// already starred is offered the un-starring, wherever it is shown.
+		menu_star_value = !menu_song.starred;
+
 		items[count].label = "play_now";
 		items[count].action = do_play_now;
 		count++;
@@ -707,7 +723,6 @@ static void row_menu_cb(lv_event_t *e) {
 		items[count].action = do_enqueue;
 		count++;
 
-		menu_star_value = !favourite_list_kind(list_kind);
 		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
 		items[count].action = do_star;
 		count++;
@@ -733,12 +748,12 @@ static void row_menu_cb(lv_event_t *e) {
 		}
 		count++;
 	} else if (album_list_kind(list_kind)) {
-		menu_star_value = !favourite_list_kind(list_kind);
+		menu_star_value = !result_albums[menu_index].starred;
 		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
 		items[count].action = do_star;
 		count++;
 	} else if (artist_list_kind(list_kind)) {
-		menu_star_value = !favourite_list_kind(list_kind);
+		menu_star_value = !result_artists[menu_index].starred;
 		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
 		items[count].action = do_star;
 		count++;
@@ -1046,6 +1061,18 @@ static void job_done_cb(void *user) {
 
 	case JOB_STAR:
 		toast_success(done_star_removed ? "favourite_removed" : "added_to_favourites");
+		// The row keeps the account's new answer, so the menu offers the other
+		// thing the next time it is opened rather than repeating the tap.
+		if (done_star_index >= 0 && done_star_index < result_count) {
+			bool now = !done_star_removed;
+			if (done_star_kind == SUBSONIC_STAR_SONG) {
+				result_songs[done_star_index].starred = now;
+			} else if (done_star_kind == SUBSONIC_STAR_ALBUM) {
+				result_albums[done_star_index].starred = now;
+			} else {
+				result_artists[done_star_index].starred = now;
+			}
+		}
 		if (done_star_removed && have_current_list && favourite_list_kind(current_list_job.kind)) {
 			reload_current_list();
 		}
@@ -1762,6 +1789,8 @@ static void *worker_main(void *arg) {
 
 		done_kind = job.kind;
 		done_star_removed = job.kind == JOB_STAR && !job.flag;
+		done_star_index = job.index;
+		done_star_kind = (subsonic_star_kind_t)job.star_kind;
 		gui_post(job_done_cb, NULL);
 	}
 	return NULL;
