@@ -822,6 +822,24 @@ static void refresh_theme(void) {
 
 void search_open(void) { switch_screen(search_screen); }
 
+void search_open_category(int category) {
+	if (category >= 0 && category < CAT_COUNT && (category_t)category != current_cat) {
+		category_t want = (category_t)category;
+		// A query from an earlier visit may still be able to answer the
+		// category asked for: put those hits up rather than the ones the page
+		// was left on. With no query standing there is nothing to show yet,
+		// so the choice is only remembered for the search that follows.
+		if (searched[0] && cat_count[want] > 0) {
+			cat_scroll[current_cat] = (int)lv_obj_get_scroll_y(results);
+			show_category(want);
+		} else if (!searched[0]) {
+			current_cat = want;
+			pills_paint();
+		}
+	}
+	switch_screen(search_screen);
+}
+
 void search_init(gui_config_t *cfg) {
 	search_screen = lv_obj_create(NULL);
 	lv_obj_add_style(search_screen, &theme_style_screen, 0);

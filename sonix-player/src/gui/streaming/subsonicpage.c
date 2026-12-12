@@ -2310,28 +2310,28 @@ static void rebuild_home(void) {
 #define HOME_TILE(label, icon, action) entries[n++] = (grid_entry_t){(label), (icon), NULL, (action)}
 
 	if (offline_mode) {
-		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
-		HOME_TILE("downloads", &icon_download, act_downloads);
+		HOME_TILE("downloaded_music", &icon_menu_file_explorer, act_downloaded);
+		HOME_TILE("downloads", &icon_menu_wifi_transfer, act_downloads);
 	} else if (!wifi_is_connected()) {
-		HOME_TILE("wi_fi_settings", &icon_wifi, act_wifi);
+		HOME_TILE("wi_fi_settings", &icon_menu_wifi_settings, act_wifi);
 		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
 		HOME_TILE("downloads", &icon_download, act_downloads);
 	} else if (!subsonic_logged_in()) {
-		HOME_TILE("sign_in", &icon_music_settings, act_login);
+		HOME_TILE("sign_in", &icon_menu_streaming, act_login);
 		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
 		HOME_TILE("downloads", &icon_download, act_downloads);
 	} else {
-		HOME_TILE("search", &icon_search, act_search);
-		HOME_TILE("favourite_tracks", &icon_heart, act_fav_songs);
-		HOME_TILE("favourite_albums", &icon_album, act_fav_albums);
-		HOME_TILE("favourite_artists", &icon_artist, act_fav_artists);
-		HOME_TILE("albums", &icon_album, act_albums);
-		HOME_TILE("artists", &icon_artist, act_artists);
-		HOME_TILE("genres", &icon_genre, act_genres);
-		HOME_TILE("recently_added", &icon_music_note, act_newest);
+		HOME_TILE("search", &icon_menu_explorer, act_search);
+		HOME_TILE("favourite_tracks", &icon_menu_favourites, act_fav_songs);
+		HOME_TILE("favourite_albums", &icon_menu_album, act_fav_albums);
+		HOME_TILE("favourite_artists", &icon_menu_artist, act_fav_artists);
+		HOME_TILE("albums", &icon_menu_album, act_albums);
+		HOME_TILE("artists", &icon_menu_artist, act_artists);
+		HOME_TILE("genres", &icon_menu_genre, act_genres);
+		HOME_TILE("recently_added", &icon_menu_year, act_newest);
 		HOME_TILE("playlists", &icon_menu_playlist, act_playlists);
-		HOME_TILE("new_playlist", &icon_playlist_overwrite_alert, act_new_playlist);
-		HOME_TILE("random_songs", &icon_music_note, act_random);
+		HOME_TILE("new_playlist", &icon_menu_playlist, act_new_playlist);
+		HOME_TILE("random_songs", &icon_menu_all, act_random);
 		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
 		HOME_TILE("downloads", &icon_download, act_downloads);
 	}

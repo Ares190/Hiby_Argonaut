@@ -19,6 +19,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/library/search.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/pulldown.h"
 #include "src/gui/shell/settingsrow.h"
@@ -236,6 +237,7 @@ typedef struct {
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
 	lv_obj_t *sort_icon;
+	lv_obj_t *search_btn;   // the library search, on the lists a query answers
 	lv_obj_t *album_btn;   // tracks screen only: group an artist's tracks by album
 	lv_obj_t *reorder_btn; // playlists only: put the list in hand-order mode
 	bool reordering;	   // and whether it is in it now
@@ -1243,13 +1245,14 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[5];
+	static lv_obj_t *buttons[6];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
 	buttons[2] = p->play_btn;
 	buttons[3] = p->reverse_btn;
 	buttons[4] = p->sort_btn;
-	*count = 5;
+	buttons[5] = p->search_btn;
+	*count = 6;
 	return buttons;
 }
 
@@ -3038,6 +3041,22 @@ static void sort_picked(void *user) {
 	reload_current(p);
 }
 
+// The magnifier: the library search, opened from the list rather than from the
+// Music page, already on the kind of thing this list is made of.
+static void search_clicked_cb(lv_event_t *e) {
+	panel_t *p = lv_event_get_user_data(e);
+	if (!p || player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	int category = SEARCH_CATEGORY_TRACKS;
+	if (p->kind == LIBRARY_LIST_ALBUMS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS) {
+		category = SEARCH_CATEGORY_ALBUMS;
+	} else if (p->kind == LIBRARY_LIST_ARTISTS) {
+		category = SEARCH_CATEGORY_ARTISTS;
+	}
+	search_open_category(category);
+}
+
 static void sort_clicked_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (!p) {
@@ -3803,6 +3822,12 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// A-Z, and Z-A when it has been pressed.
 	p->sort_btn = corner_button(p->corner, &icon_sort_az, sort_clicked_cb, p);
 	p->sort_icon = lv_obj_get_child(p->sort_btn, 0);
+
+	// The library search, left of nothing and right of everything: the corner
+	// shelf runs to the right edge, so this is the top-right corner's own
+	// button, as the magnifier is on the Music page. Built on every panel;
+	// which lists actually wear it is medialist_open()'s to decide.
+	p->search_btn = corner_button(p->corner, &icon_search, search_clicked_cb, p);
 
 	// Selection mode's buttons, last so that they sit at the right edge: add
 	// the chosen rows to the queue, to the favourites, to a playlist, take them
@@ -5020,11 +5045,19 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	reorder_stop(p);
 	selection_stop(p);
 
+	// The search is for lists a query could answer: everything the library
+	// indexes, except the tracks of one record (they are all on screen
+	// already) and the lists built from file paths, whose rows are paths
+	// rather than library entries.
+	bool album_tracks = kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM;
+	bool want_search = !p->from_paths && !album_tracks;
+
 	show_corner(p->reorder_btn, want_reorder);
 	show_corner(p->album_btn, want_album);
 	show_corner(p->play_btn, want_play);
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
+	show_corner(p->search_btn, want_search);
 
 	// The heading stops where the corner shelf starts, and the shelf is a
 	// different width on every one of these lists, so the heading is told how
@@ -5032,7 +5065,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
 	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
-						 (want_reorder ? 1 : 0);
+						 (want_reorder ? 1 : 0) + (want_search ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
 
@@ -5174,6 +5207,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	show_corner(p->sort_btn, false);
 	show_corner(p->album_btn, false);
 	show_corner(p->reverse_btn, false);
+	show_corner(p->search_btn, false);
 	p->corner_slots = 1;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 1);
 

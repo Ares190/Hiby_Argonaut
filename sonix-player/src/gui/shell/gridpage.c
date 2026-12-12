@@ -31,6 +31,7 @@ typedef struct grid_skin {
  grid_entry_t *entries;
  int count,columns,rows;
  bool clear;
+ bool icons;
  struct grid_skin *next;
 } grid_skin_t;
 static grid_skin_t *grids;
@@ -103,6 +104,15 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 	}
 }
 
+static bool grid_uses_icons(lv_obj_t *grid) {
+ for (grid_skin_t *g = grids; g; g = g->next) {
+  if (g->grid == grid) {
+   return g->icons;
+  }
+ }
+ return false;
+}
+
 static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
 	lv_obj_t *tile = lv_btn_create(grid);
 	lv_obj_set_size(tile, width, height);
@@ -138,7 +148,7 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 
  // Music supplies its own compact library cards. Other tiled sections use
  // the same ZERO vectors and left-aligned captions, with original actions.
- if(theme_is_zero() && lv_obj_get_screen(grid)!=music_screen) {
+ if(theme_is_zero() && lv_obj_get_screen(grid)!=music_screen && !grid_uses_icons(grid)) {
   lv_obj_set_hidden(icon,true);
   lv_obj_set_style_pad_all(tile,0,0);
   lv_obj_set_ignore_layout(label,true);
@@ -249,6 +259,15 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 	// on the page has to put it on this object, because nothing below it
 	// bubbles any further.
 	return grid;
+}
+
+void gridpage_set_icon_style(lv_obj_t *grid, bool on) {
+ for (grid_skin_t *g = grids; g; g = g->next) {
+  if (g->grid == grid) {
+   g->icons = on;
+   return;
+  }
+ }
 }
 
 void gridpage_set_scrolling(lv_obj_t *grid) {

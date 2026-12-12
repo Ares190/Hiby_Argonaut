@@ -43,6 +43,11 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
 						  int rows, bool clear_corner_buttons);
 
+// Draws the tiles with their own icon images and centred captions, the way the
+// Music section does, instead of the ZERO dot-art and left-aligned captions
+// that other tiled sections use.
+void gridpage_set_icon_style(lv_obj_t *grid, bool on);
+
 // Lets a grid built with more entries than `columns` x `rows` scroll to the
 // rest, the tiles keeping the size that grid gives them.
 void gridpage_set_scrolling(lv_obj_t *grid);
