@@ -3128,20 +3128,52 @@ static void search_clicked_cb(lv_event_t *e) {
 	search_open_category(category);
 }
 
+// The two ways a list with only one order can run: what it is ordered by, and
+// that read backwards. The labels say what the list will do rather than which
+// way the button was last pressed, because a button that only flips does
+// something the reader cannot see the name of.
+static void sort_two_labels(library_list_t kind, const char **asc, const char **desc_label) {
+	if (kind == LIBRARY_LIST_YEARS || kind == LIBRARY_LIST_FAVOURITES) {
+		*asc = "medialist_sort_added_old";	 // oldest first
+		*desc_label = "medialist_sort_added_new"; // newest first
+	} else if (kind == LIBRARY_LIST_MOST_PLAYED) {
+		*asc = "medialist_sort_plays_most";
+		*desc_label = "medialist_sort_plays_least";
+	} else {
+		*asc = "medialist_sort_name_az";
+		*desc_label = "medialist_sort_name_za";
+	}
+}
+
+static void sort_two_picked(void *user) {
+	panel_t *p = sort_menu_panel;
+	if (!p) {
+		return;
+	}
+	sort_set_desc(p->kind, (intptr_t)user != 0);
+	reload_current(p);
+}
+
 static void sort_clicked_cb(lv_event_t *e) {
 	panel_t *p = lv_event_get_user_data(e);
 	if (!p) {
 		return;
 	}
-	// A name list has one other way to run, so the button just flips to it: a
-	// menu with two entries would be a slower way of doing the same.
+	bool desc = sort_is_desc(p->kind);
+
+	// A list that has only one order and its opposite gets the two of them by
+	// name; the lists that can also run by date or by year get the whole menu.
 	if (!sort_can_date(p->kind, p->filter)) {
-		sort_set_desc(p->kind, !sort_is_desc(p->kind));
-		reload_current(p);
+		const char *asc = NULL;
+		const char *back = NULL;
+		sort_two_labels(p->kind, &asc, &back);
+		popover_item_t two[2];
+		two[0] = (popover_item_t){asc, sort_two_picked, (void *)(intptr_t)0, !desc};
+		two[1] = (popover_item_t){back, sort_two_picked, (void *)(intptr_t)1, desc};
+		sort_menu_panel = p;
+		popover_show(lv_event_get_current_target(e), two, 2);
 		return;
 	}
-
-	bool desc = sort_is_desc(p->kind);
 	sort_choice_t current = desc ? SORT_NAME_ZA : SORT_NAME_AZ;
 	if (sort_by_year(p)) {
 		current = desc ? SORT_YEAR_DOWN : SORT_YEAR_UP;

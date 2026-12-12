@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "src/gui/fonts/fonts.h"
@@ -226,7 +227,10 @@ static void duration_text(int seconds, char *out, size_t size) {
 
 static void run(const job_t *job, const char *waiting_text);
 
-#define ROW_THUMB 56
+// The rows are the same size as the system player's own list rows: the same
+// thumbnail, the same two text sizes. A reader moving between Música and
+// Subsonic should not feel the rows get smaller underneath them.
+#define ROW_THUMB 72
 
 // --- cover art -------------------------------------------------------------
 
@@ -716,7 +720,38 @@ static void row_menu_cb(lv_event_t *e) {
 	popover_show(lv_event_get_current_target(e), items, count);
 }
 
-static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index) {
+// The badge a streamed track wears.
+//
+// The server says what the file is held in and how many kilobits a second it
+// runs at, not the sample rate and the depth the system player's own index
+// reads out of the file. So a lossless track is read as CD when its bitrate is
+// the one a CD rip runs at and as hi-res when it is clearly more, and a track
+// the server says nothing about wears no badge at all -- a wrong badge on
+// every row is worse than none.
+static const lv_image_dsc_t *quality_icon(const subsonic_song_t *t) {
+	if (!t || !t->suffix[0]) {
+		return NULL;
+	}
+	if (!strcasecmp(t->suffix, "dsd") || !strcasecmp(t->suffix, "dff") || !strcasecmp(t->suffix, "dsf")) {
+		return &icon_quality_dsd;
+	}
+	if (!strcasecmp(t->suffix, "mp3") || !strcasecmp(t->suffix, "ogg") || !strcasecmp(t->suffix, "oga") ||
+		!strcasecmp(t->suffix, "aac") || !strcasecmp(t->suffix, "m4a") || !strcasecmp(t->suffix, "opus") ||
+		!strcasecmp(t->suffix, "wma")) {
+		return &icon_quality_lossy;
+	}
+	if (!strcasecmp(t->suffix, "flac") || !strcasecmp(t->suffix, "wav") || !strcasecmp(t->suffix, "wv") ||
+		!strcasecmp(t->suffix, "alac") || !strcasecmp(t->suffix, "ape") || !strcasecmp(t->suffix, "aiff")) {
+		if (t->bitrate <= 0) {
+			return NULL;
+		}
+		return t->bitrate > 1100 ? &icon_quality_hifi : &icon_quality_cd;
+	}
+	return NULL;
+}
+
+static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index,
+						  const lv_image_dsc_t *quality) {
 	lv_obj_t *row = lv_btn_create(list_container);
 	lv_obj_set_size(row, lv_pct(100), 88);
 	lv_obj_add_style(row, &theme_style_card, 0);
@@ -761,18 +796,45 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 	lv_label_set_text(label, name);
 	lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 	lv_obj_set_width(label, lv_pct(100));
-	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_22));
+	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_24));
 	lv_obj_add_style(label, &theme_style_text, 0);
-	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	lv_obj_set_style_text_font(label, &font_ui_24, 0);
 
-	if (detail && detail[0]) {
-		lv_obj_t *sub = lv_label_create(texts);
-		lv_label_set_text(sub, detail);
-		lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
-		lv_obj_set_width(sub, lv_pct(100));
-		lv_obj_set_height(sub, lv_font_get_line_height(&font_ui_18));
-		lv_obj_add_style(sub, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(sub, &font_ui_18, 0);
+	// The line under the title: the quality badge first, when there is one,
+	// then the artist and the length. Same line the system player's rows wear.
+	if ((detail && detail[0]) || quality) {
+		lv_obj_t *line = lv_obj_create(texts);
+		lv_obj_set_width(line, lv_pct(100));
+		lv_obj_set_height(line, LV_SIZE_CONTENT);
+		lv_obj_set_style_bg_opa(line, 0, 0);
+		lv_obj_set_style_border_width(line, 0, 0);
+		lv_obj_set_style_radius(line, 0, 0);
+		lv_obj_set_style_pad_all(line, 0, 0);
+		lv_obj_set_style_pad_column(line, 8, 0);
+		lv_obj_set_scrollable(line, false);
+		lv_obj_set_event_bubble(line, true);
+		lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+		if (quality) {
+			lv_obj_t *badge = lv_image_create(line);
+			lv_image_set_src(badge, quality);
+			lv_obj_add_style(badge, &theme_style_icon, 0);
+			// The badge keeps its own colours: gold for hi-res and green for
+			// CD are the whole point of it.
+			lv_obj_set_style_image_recolor_opa(badge, LV_OPA_TRANSP, 0);
+			lv_obj_set_event_bubble(badge, true);
+		}
+
+		if (detail && detail[0]) {
+			lv_obj_t *sub = lv_label_create(line);
+			lv_label_set_text(sub, detail);
+			lv_label_set_long_mode(sub, LV_LABEL_LONG_DOT);
+			lv_obj_set_flex_grow(sub, 1);
+			lv_obj_set_height(sub, lv_font_get_line_height(&font_ui_20));
+			lv_obj_add_style(sub, &theme_style_text_dim, 0);
+			lv_obj_set_style_text_font(sub, &font_ui_20, 0);
+		}
 	}
 
 	// Songs can be kept on the card, queued or starred; albums and artists can
@@ -807,7 +869,7 @@ static void fill_list(int from) {
 	// The line that makes a playlist, at the top of the list of them. It is
 	// not a result, so it is not in the arrays and holds no index in them.
 	if (from == 0 && result_kind == JOB_PLAYLISTS && !playlist_pick_mode) {
-		make_row(tr("new_playlist"), "", NULL, -1);
+		make_row(tr("new_playlist"), "", NULL, -1, NULL);
 	}
 	list_tabs_update();
 	// The play button is for the lists whose rows are the tracks it would
@@ -833,7 +895,7 @@ static void fill_list(int from) {
 			if (!subsonic_cover_url(t->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
 			}
-			make_row(t->title, detail, cover, i);
+			make_row(t->title, detail, cover, i, quality_icon(t));
 			break;
 		}
 		case JOB_ARTIST_ALBUMS:
@@ -853,7 +915,7 @@ static void fill_list(int from) {
 			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
 			}
-			make_row(a->title, detail, cover, i);
+			make_row(a->title, detail, cover, i, NULL);
 			break;
 		}
 		case JOB_ARTISTS:
@@ -867,7 +929,7 @@ static void fill_list(int from) {
 			if (!subsonic_cover_url(a->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
 			}
-			make_row(a->name, a->album_count > 0 ? count : "", cover, i);
+			make_row(a->name, a->album_count > 0 ? count : "", cover, i, NULL);
 			break;
 		}
 		case JOB_YEARS: {
@@ -876,14 +938,14 @@ static void fill_list(int from) {
 			snprintf(count, sizeof(count), count_text(y->album_count, "%d albums", "%d album"), y->album_count);
 			char label[16];
 			snprintf(label, sizeof(label), "%d", y->year);
-			make_row(label, count, NULL, i);
+			make_row(label, count, NULL, i, NULL);
 			break;
 		}
 		case JOB_GENRES: {
 			const subsonic_genre_t *g = &result_genres[i];
 			char count[64];
 			snprintf(count, sizeof(count), count_text(g->song_count, "%d songs", "%d song"), g->song_count);
-			make_row(g->name, count, NULL, i);
+			make_row(g->name, count, NULL, i, NULL);
 			break;
 		}
 		case JOB_PLAYLISTS: {
@@ -894,7 +956,7 @@ static void fill_list(int from) {
 			if (!subsonic_cover_url(p->cover_id, ROW_THUMB * 2, cover, sizeof(cover))) {
 				cover[0] = '\0';
 			}
-			make_row(p->name, count, cover, i);
+			make_row(p->name, count, cover, i, NULL);
 			break;
 		}
 		default:
@@ -2563,10 +2625,14 @@ static void list_tab_cb(lv_event_t *e) {
 static void list_tabs_update(void) {
 	bool on = favourite_list_kind(list_kind);
 	lv_obj_set_hidden(list_tabs, !on);
-	int top = list_top + (on ? LIST_TABS_H + LIST_TABS_GAP : 0);
-	lv_obj_align(list_container, LV_ALIGN_TOP_LEFT, 0, top);
-	lv_obj_set_height(list_container, list_body_h - top);
-	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, top + 100);
+	// The tabs take this much of the body when they are up, and nothing when
+	// they are not. The height is what is left of the body either way: it was
+	// the body's own height with the tabs' height taken off the top a second
+	// time, which cut a strip off the bottom of every list.
+	int taken = on ? LIST_TABS_H + LIST_TABS_GAP : 0;
+	lv_obj_align(list_container, LV_ALIGN_TOP_LEFT, 0, list_top + taken);
+	lv_obj_set_height(list_container, list_body_h - taken);
+	lv_obj_align(list_empty, LV_ALIGN_TOP_MID, 0, list_top + taken + 100);
 	if (on) {
 		list_tab_paint();
 	}
