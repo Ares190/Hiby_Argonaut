@@ -8,7 +8,8 @@ static const struct {const char *id,*tag;} options[ZERO_HOME_OPTION_COUNT]={
  {"more","more"},{"settings","settings"},{"streaming","streaming"},{"all","music_all_tracks"},
  {"albums","albums"},{"artists","artists"},{"favourites","favourites"},{"folders","music_browse"},
  {"bluetooth","bluetooth"},{"wifi","wi_fi"},{"album_artists","music_album_artists"},
- {"genres","music_genres"},{"years","music_year"},{"most_played","music_most_played"}
+ {"genres","music_genres"},{"years","music_year"},{"most_played","music_most_played"},
+ {"subsonic","subsonic"}
 };
 static const char *defaults="music,playlists,wireless,audiobooks,more,settings";
 static zero_home_item_t items[ZERO_HOME_MAX];

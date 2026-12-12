@@ -11,6 +11,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/streaming/subsonicpage.h"
 #include "src/system/core/lang.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -106,6 +107,7 @@ static void home_open_item(lv_event_t *e) {
  case ZERO_HOME_GENRES:music_open_tile(MUSIC_TILE_GENRES);return;
  case ZERO_HOME_YEARS:music_open_tile(MUSIC_TILE_YEARS);return;
  case ZERO_HOME_MOST_PLAYED:music_open_tile(MUSIC_TILE_MOST_PLAYED);return;
+ case ZERO_HOME_SUBSONIC:target=subsonic_screen;break;
  default:return;
  }
  if(target)switch_screen(target);
