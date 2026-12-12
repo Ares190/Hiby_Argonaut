@@ -29,6 +29,7 @@
 #define SUBSONIC_TEXT_MAX 200
 #define SUBSONIC_NAME_MAX 128
 #define SUBSONIC_URL_MAX 1024
+#define SUBSONIC_LONG_TEXT_MAX 4096
 
 // What the lists show. Ids are opaque strings in Subsonic (Navidrome uses
 // hashes), so they are kept as text everywhere.
@@ -65,6 +66,12 @@ typedef struct {
 	char cover_id[SUBSONIC_ID_MAX];
 	int album_count;
 } subsonic_artist_t;
+
+typedef struct {
+	char name[SUBSONIC_TEXT_MAX];
+	int song_count;
+	int album_count;
+} subsonic_genre_t;
 
 typedef struct {
 	char id[SUBSONIC_ID_MAX];
@@ -150,6 +157,25 @@ int subsonic_get_albums(int offset, subsonic_album_t *out, int max);
 int subsonic_get_starred_songs(int offset, subsonic_song_t *out, int max);
 int subsonic_get_starred_albums(int offset, subsonic_album_t *out, int max);
 int subsonic_get_starred_artists(int offset, subsonic_artist_t *out, int max);
+
+// Genres the server knows about, and the songs in one of them.
+int subsonic_get_genres(subsonic_genre_t *out, int max);
+int subsonic_get_songs_by_genre(const char *genre, int offset, subsonic_song_t *out, int max);
+
+// A short biography for an artist, as the server has it. Empty when the server
+// has none. Blocks.
+bool subsonic_get_artist_info(const char *artist_id, char *out, size_t size);
+
+// The lyrics of a track, looked up by artist and title (the classic API takes
+// no song id). Empty when the server has none. Blocks.
+bool subsonic_get_lyrics(const char *artist, const char *title, char *out, size_t size);
+
+// Playlist editing. All block. `new_id` receives the identifier of the
+// playlist just made, and may be NULL.
+bool subsonic_create_playlist(const char *name, char *new_id, size_t size);
+bool subsonic_delete_playlist(const char *playlist_id);
+bool subsonic_playlist_add_song(const char *playlist_id, const char *song_id);
+bool subsonic_playlist_remove_song(const char *playlist_id, int index);
 
 int subsonic_search_songs(const char *query, int offset, subsonic_song_t *out, int max);
 int subsonic_search_albums(const char *query, int offset, subsonic_album_t *out, int max);

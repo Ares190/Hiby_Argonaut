@@ -558,6 +558,18 @@ static void playlist_reader(const json_doc_t *doc, int obj, void *out, int index
 static void artist_reader(const json_doc_t *doc, int obj, void *out, int index) {
 	read_artist(doc, obj, &((subsonic_artist_t *)out)[index]);
 }
+static void genre_reader(const json_doc_t *doc, int obj, void *out, int index) {
+	subsonic_genre_t *g = &((subsonic_genre_t *)out)[index];
+	memset(g, 0, sizeof(*g));
+	if (obj < 0) {
+		return;
+	}
+	if (!json_obj_str(doc, obj, "value", g->name, sizeof(g->name)) || !g->name[0]) {
+		json_obj_str(doc, obj, "name", g->name, sizeof(g->name));
+	}
+	g->song_count = (int)json_obj_long(doc, obj, "songCount", 0);
+	g->album_count = (int)json_obj_long(doc, obj, "albumCount", 0);
+}
 
 // Reads up to `max` entries of `array`, skipping the first `offset`. Used for
 // the endpoints that have no paging of their own, so the slice the GUI asks
@@ -953,6 +965,199 @@ bool subsonic_scrobble(const char *song_id, bool submission) {
 	char *body = NULL;
 	json_doc_t doc;
 	if (!api_call("scrobble.view", params, &body, &doc)) {
+		return false;
+	}
+	api_done(body, &doc);
+	return true;
+}
+
+int subsonic_get_genres(subsonic_genre_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getGenres.view", NULL, &body, &doc)) {
+		return -1;
+	}
+
+	int genres = json_path(&doc, response(&doc), "genres.genre");
+	int count = read_slice(&doc, genres, genre_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_get_songs_by_genre(const char *genre, int offset, subsonic_song_t *out, int max) {
+	if (!genre || !*genre || max <= 0) {
+		return 0;
+	}
+
+	char encoded[512];
+	http_url_encode(genre, encoded, sizeof(encoded));
+
+	char params[640];
+	snprintf(params, sizeof(params), "genre=%s&count=%d&offset=%d", encoded, max, offset < 0 ? 0 : offset);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getSongsByGenre.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int songs = json_path(&doc, response(&doc), "songsByGenre.song");
+	int count = read_slice(&doc, songs, song_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+bool subsonic_get_artist_info(const char *artist_id, char *out, size_t size) {
+	if (out && size) {
+		out[0] = '\0';
+	}
+	if (!artist_id || !*artist_id) {
+		return false;
+	}
+
+	char encoded[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(artist_id, encoded, sizeof(encoded));
+
+	char params[SUBSONIC_ID_MAX * 3 + 32];
+	snprintf(params, sizeof(params), "id=%s", encoded);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getArtistInfo2.view", params, &body, &doc)) {
+		return false;
+	}
+
+	int info = json_path(&doc, response(&doc), "artistInfo2");
+	bool ok = info >= 0 && json_obj_str(&doc, info, "biography", out, size) && out[0];
+
+	api_done(body, &doc);
+	return ok;
+}
+
+bool subsonic_get_lyrics(const char *artist, const char *title, char *out, size_t size) {
+	if (out && size) {
+		out[0] = '\0';
+	}
+	if (!title || !*title) {
+		return false;
+	}
+
+	char artist_enc[512];
+	char title_enc[512];
+	http_url_encode(artist ? artist : "", artist_enc, sizeof(artist_enc));
+	http_url_encode(title, title_enc, sizeof(title_enc));
+
+	char params[1088];
+	snprintf(params, sizeof(params), "artist=%s&title=%s", artist_enc, title_enc);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getLyrics.view", params, &body, &doc)) {
+		return false;
+	}
+
+	int lyrics = json_path(&doc, response(&doc), "lyrics");
+	bool ok = lyrics >= 0 && json_obj_str(&doc, lyrics, "value", out, size) && out[0];
+
+	api_done(body, &doc);
+	return ok;
+}
+
+bool subsonic_create_playlist(const char *name, char *new_id, size_t size) {
+	if (!name || !*name) {
+		set_error("%s", tr("The playlist needs a name."));
+		return false;
+	}
+	if (new_id && size) {
+		new_id[0] = '\0';
+	}
+
+	char encoded[512];
+	http_url_encode(name, encoded, sizeof(encoded));
+
+	char params[640];
+	snprintf(params, sizeof(params), "name=%s", encoded);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("createPlaylist.view", params, &body, &doc)) {
+		return false;
+	}
+
+	int playlist = json_path(&doc, response(&doc), "playlist");
+	if (new_id && size && playlist >= 0) {
+		json_obj_str(&doc, playlist, "id", new_id, size);
+	}
+
+	api_done(body, &doc);
+	return true;
+}
+
+bool subsonic_delete_playlist(const char *playlist_id) {
+	if (!playlist_id || !*playlist_id) {
+		set_error("%s", tr("This playlist has no identifier."));
+		return false;
+	}
+
+	char encoded[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(playlist_id, encoded, sizeof(encoded));
+
+	char params[SUBSONIC_ID_MAX * 3 + 32];
+	snprintf(params, sizeof(params), "id=%s", encoded);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("deletePlaylist.view", params, &body, &doc)) {
+		return false;
+	}
+	api_done(body, &doc);
+	return true;
+}
+
+bool subsonic_playlist_add_song(const char *playlist_id, const char *song_id) {
+	if (!playlist_id || !*playlist_id || !song_id || !*song_id) {
+		set_error("%s", tr("This item has no identifier."));
+		return false;
+	}
+
+	char pl[SUBSONIC_ID_MAX * 3 + 1];
+	char song[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(playlist_id, pl, sizeof(pl));
+	http_url_encode(song_id, song, sizeof(song));
+
+	char params[2 * SUBSONIC_ID_MAX * 3 + 64];
+	snprintf(params, sizeof(params), "playlistId=%s&songIdToAdd=%s", pl, song);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("updatePlaylist.view", params, &body, &doc)) {
+		return false;
+	}
+	api_done(body, &doc);
+	return true;
+}
+
+bool subsonic_playlist_remove_song(const char *playlist_id, int index) {
+	if (!playlist_id || !*playlist_id || index < 0) {
+		set_error("%s", tr("This playlist has no identifier."));
+		return false;
+	}
+
+	char encoded[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(playlist_id, encoded, sizeof(encoded));
+
+	char params[SUBSONIC_ID_MAX * 3 + 64];
+	snprintf(params, sizeof(params), "playlistId=%s&songIndexToRemove=%d", encoded, index);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("updatePlaylist.view", params, &body, &doc)) {
 		return false;
 	}
 	api_done(body, &doc);
