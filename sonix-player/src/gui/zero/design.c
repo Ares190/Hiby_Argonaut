@@ -78,6 +78,11 @@ void zero_icon(const zero_ink_t *ink,int i,int x,int y,uint32_t color) {
    ink->dot(ink->ctx,x+15+(int)(cos(a)*13),y+15+(int)(sin(a)*13),2,color); }
   LINE(25,25,39,39); break;
  case ZERO_ICON_DOWN: LINE(6,12,20,26); LINE(20,26,34,12); break;
+ case ZERO_ICON_PLAY: /* play: the one triangle every player has */
+  LINE(12,5,12,35); LINE(12,5,34,20); LINE(34,20,12,35); break;
+ case ZERO_ICON_SORT: /* sort: two arrows, one each way, as the lists run */
+  LINE(12,32,12,10); LINE(6,17,12,9); LINE(18,17,12,9);
+  LINE(28,8,28,30); LINE(22,23,28,31); LINE(34,23,28,31); break;
  case 32: /* Wi-Fi */
   for(int r=12;r<=30;r+=9) for(int j=0;j<=18;j++) {
    double a=3.8+j*1.82/18;

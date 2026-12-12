@@ -11,6 +11,8 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gridpage.h"
+#include "src/gui/zero/design.h"
+#include "src/gui/zero/widgets.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/popover.h"
@@ -205,6 +207,8 @@ static void show_text_page(const char *title, const char *text);
 static lv_obj_t *new_playlist_screen;
 static void open_new_playlist_cb(lv_event_t *e);
 static void list_tabs_update(void);
+static lv_obj_t *list_play_btn;
+static gui_config_t *list_cfg;
 
 // "1 albums" is the kind of detail that makes a page look machine-made, so the
 // singular is its own key rather than a suffix: Spanish does not take an "s".
@@ -806,6 +810,9 @@ static void fill_list(int from) {
 		make_row(tr("new_playlist"), "", NULL, -1);
 	}
 	list_tabs_update();
+	// The play button is for the lists whose rows are the tracks it would
+	// deal: an album list has to ask the server for each record's first.
+	lv_obj_set_hidden(list_play_btn, !song_list_kind(result_kind) || playlist_pick_mode);
 
 	for (int i = from; i < result_count; i++) {
 		char detail[400];
@@ -900,6 +907,11 @@ static void fill_list(int from) {
 
 	lv_obj_set_hidden(list_empty, result_count != 0);
 	lv_label_set_text(list_title, result_title);
+	// The heading was measured for "Subsonic" and the corner of a home page;
+	// this list has its own name and its own buttons, and a heading that ends
+	// in an ellipsis tells the reader nothing.
+	int slots = (list_play_btn && !lv_obj_is_hidden(list_play_btn)) ? 2 : 1;
+	settingsrow_title_corner_slots(list_title, list_cfg, slots);
 }
 
 // ---------------------------------------------------------------------------
@@ -1309,7 +1321,9 @@ static void queue_watch_cb(lv_timer_t *timer) {
 	subsoniccache_set_network_wanted(want_key != 0 || waiting_for_track);
 }
 
-static void do_play(int index) {
+// `shuffled` puts the queue in a random order rather than in the list's own:
+// the same tracks, dealt differently. `index` still names the one to start on.
+static void do_play(int index, bool shuffled) {
 	if (index < 0 || index >= result_count) {
 		return;
 	}
@@ -1337,9 +1351,26 @@ static void do_play(int index) {
 	static char paths[SUBSONIC_MAX_HELD][512];
 	static const char *path_ptr[SUBSONIC_MAX_HELD];
 
+	// The order the queue is dealt in: the list as it stands, or a shuffle of
+	// it. Which slot the starting track lands in is what `start` records.
+	int order[SUBSONIC_MAX_HELD];
+	int order_n = 0;
+	for (int i = 0; i < result_count && order_n < SUBSONIC_MAX_HELD; i++) {
+		order[order_n++] = i;
+	}
+	if (shuffled) {
+		for (int i = order_n - 1; i > 0; i--) {
+			int j = rand() % (i + 1);
+			int t = order[i];
+			order[i] = order[j];
+			order[j] = t;
+		}
+	}
+
 	queued_count = 0;
 	int start = 0;
-	for (int i = 0; i < result_count && queued_count < SUBSONIC_MAX_HELD; i++) {
+	for (int k = 0; k < order_n && queued_count < SUBSONIC_MAX_HELD; k++) {
+		int i = order[k];
 		if (i == index) {
 			start = queued_count;
 			snprintf(paths[queued_count], sizeof(paths[0]), "%s", path);
@@ -1591,7 +1622,7 @@ static void *worker_main(void *arg) {
 			break;
 
 		case JOB_PLAY:
-			do_play(job.index);
+			do_play(job.index, job.flag);
 			break;
 
 		case JOB_ENQUEUE:
@@ -2183,8 +2214,20 @@ static void update_corner_buttons(void) {
 	lv_obj_set_hidden(home_search_btn, !subsonic_logged_in());
 }
 
+// The corner button, on whichever screen it belongs to: the ordinary glyph and
+// the ZERO drawing of the same thing, one of the two showing according to the
+// theme. Same two pictures the system player's own lists wear, so the pages
+// are read as one thing.
+static void corner_skin(lv_obj_t *button) {
+	if (!button || lv_obj_get_child_count(button) < 2) {
+		return;
+	}
+	lv_obj_set_hidden(lv_obj_get_child(button, 0), theme_is_zero());
+	lv_obj_set_hidden(lv_obj_get_child(button, 1), !theme_is_zero());
+}
+
 static lv_obj_t *corner_button(lv_obj_t *parent, gui_config_t *cfg, int slot, const lv_image_dsc_t *glyph,
-							   lv_event_cb_t cb) {
+							   lv_event_cb_t cb, int zero_mode) {
 	lv_obj_t *button = lv_btn_create(parent);
 	lv_obj_set_size(button, 56, 56);
 	lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
@@ -2197,6 +2240,12 @@ static lv_obj_t *corner_button(lv_obj_t *parent, gui_config_t *cfg, int slot, co
 	lv_image_set_src(icon, glyph);
 	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_center(icon);
+
+	if (zero_mode >= 0) {
+		lv_obj_t *art = zero_art(button, zero_mode, 48, 48);
+		lv_obj_center(art);
+		corner_skin(button);
+	}
 
 	lv_obj_add_event_cb(button, cb, LV_EVENT_CLICKED, NULL);
 	return button;
@@ -2523,6 +2572,67 @@ static void list_tabs_update(void) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// The play button
+//
+// Three ways in, the same three the system player's own lists offer: deal the
+// list shuffled, deal it as it stands, or add one track at random to whatever
+// is already playing. Only on the lists of tracks -- an album list has no
+// tracks here to deal until the server is asked for each record's, which is
+// not what a tap on "play" should wait for.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *list_play_btn;
+
+static void play_as_is(void *user) {
+	(void)user;
+	if (result_count <= 0) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_PLAY;
+	job.index = 0;
+	run(&job, NULL);
+}
+
+static void play_shuffled_cb(void *user) {
+	(void)user;
+	if (result_count <= 0) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_PLAY;
+	job.index = rand() % result_count;
+	job.flag = true;
+	run(&job, NULL);
+}
+
+static void queue_random_cb(void *user) {
+	(void)user;
+	if (result_count <= 0) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_ENQUEUE;
+	job.index = rand() % result_count;
+	run(&job, "loading");
+}
+
+static void list_play_cb(lv_event_t *e) {
+	if (switcher_back_drag_active() || player_sheet_drag_active()) {
+		return;
+	}
+	if (result_count <= 0) {
+		return;
+	}
+	popover_item_t items[3];
+	memset(items, 0, sizeof(items));
+	items[0] = (popover_item_t){"medialist_play_in_random_order", play_shuffled_cb, NULL, false};
+	items[1] = (popover_item_t){"medialist_play_in_sequence", play_as_is, NULL, false};
+	items[2] = (popover_item_t){"medialist_queue_random_track", queue_random_cb, NULL, false};
+	popover_show(lv_event_get_current_target(e), items, 3);
+}
+
 // The magnifier: the search, opened on the kind of thing this list is made
 // of, so albums are searched among albums and not among tracks.
 static void list_search_cb(lv_event_t *e) {
@@ -2543,12 +2653,16 @@ static void build_list_page(gui_config_t *cfg) {
 	list_container = settingsrow_page(list_screen, cfg, "subsonic");
 	list_title = settingsrow_page_title(list_screen);
 
+	list_cfg = cfg;
 	list_top = settingsrow_content_top(cfg);
 	list_body_h = cfg->screen_height - list_top;
 
-	// One button on the heading: the search. Nothing else this page needs.
-	settingsrow_title_corner_slots(list_title, cfg, 1);
-	corner_button(list_screen, cfg, 0, &icon_search, list_search_cb);
+	// Two buttons on the heading: what to play, and the search. Which lists
+	// wear the first is list_play_update()'s to say.
+	settingsrow_title_corner_slots(list_title, cfg, 2);
+	corner_button(list_screen, cfg, 0, &icon_search, list_search_cb, ZERO_ICON_SEARCH);
+	list_play_btn = corner_button(list_screen, cfg, 1, &icon_circle_play, list_play_cb, ZERO_ICON_PLAY);
+	lv_obj_set_hidden(list_play_btn, true);
 
 	list_tabs = lv_obj_create(list_screen);
 	lv_obj_set_size(list_tabs, cfg->screen_width - 2 * cfg->padding, LIST_TABS_H);
@@ -2616,6 +2730,7 @@ static void download_done(bool ok, const char *path) {
 }
 
 
+
 void subsonicpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < QOBUZART_SLOTS; i++) {
 		slot_owner[i] = -1;
@@ -2627,8 +2742,8 @@ void subsonicpage_init(gui_config_t *cfg) {
 	gridpage_set_scrolling(home_grid);
 
 	settingsrow_title_corner_slots(settingsrow_title(subsonic_screen, cfg, "subsonic"), cfg, 2);
-	settings_btn = corner_button(subsonic_screen, cfg, 0, &icon_music_settings, open_settings_cb);
-	home_search_btn = corner_button(subsonic_screen, cfg, 1, &icon_search, home_search_cb);
+	settings_btn = corner_button(subsonic_screen, cfg, 0, &icon_music_settings, open_settings_cb, 5);
+	home_search_btn = corner_button(subsonic_screen, cfg, 1, &icon_search, home_search_cb, ZERO_ICON_SEARCH);
 
 	build_list_page(cfg);
 	build_settings_page(cfg);

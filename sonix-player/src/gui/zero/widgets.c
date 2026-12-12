@@ -37,9 +37,13 @@ static void draw(lv_event_t *e) {
  lv_obj_t *o=lv_event_get_target(e); lv_area_t a; lv_obj_get_coords(o,&a);
  ink_ctx_t c={lv_event_get_layer(e),a.x1,a.y1}; zero_ink_t ink={&c,dot,line};
  int mode=(int)(intptr_t)lv_event_get_user_data(e);
+ /* The ink the caller asked for, if it asked: zero_art_set_role() parks one
+  * of the ZERO_* roles in the object's own user data. 0 means "the usual one
+  * for this drawing", which is what every call before that wanted. */
+ uint32_t role=(uint32_t)(intptr_t)lv_obj_get_user_data(o);
  if(mode==ZERO_ART_SPLASH) zero_splash_graphic(&ink,lv_obj_get_width(o),lv_obj_get_height(o));
  else if(mode<6 || mode>=ZERO_ICON_MUSIC_BASE) {
-  zero_icon(&ink,mode,4,4,mode==ZERO_ICON_MUSIC_BASE+6 ? ZERO_RED : ZERO_WHITE);
+  zero_icon(&ink,mode,4,4,role ? role : (mode==ZERO_ICON_MUSIC_BASE+6 ? ZERO_RED : ZERO_WHITE));
  }
  else if(mode==ZERO_ART_LIBRARY) zero_dot_text(&ink,0,0,"ZERO",3,ZERO_GREY);
  else if(mode==6) {zero_dot_text(&ink,0,0,"SONIX",5,ZERO_WHITE); zero_dot_text(&ink,0,45,"ZERO",5,ZERO_WHITE);}
@@ -52,6 +56,11 @@ lv_obj_t *zero_art(lv_obj_t *parent,int mode,int w,int h) {
  lv_obj_t *o=lv_obj_create(parent); lv_obj_remove_style_all(o); lv_obj_set_size(o,w,h);
  lv_obj_set_clickable(o,false); lv_obj_set_scrollable(o,false);
  lv_obj_add_event_cb(o,draw,LV_EVENT_DRAW_MAIN,(void *)(intptr_t)mode); return o;
+}
+void zero_art_set_role(lv_obj_t *o,uint32_t role) {
+ if(!o) return;
+ lv_obj_set_user_data(o,(void *)(intptr_t)role);
+ lv_obj_invalidate(o);
 }
 static lv_obj_t *label(lv_obj_t *p,const char *s,int x,int y,const lv_font_t *font,uint32_t color) {
  lv_obj_t *o=lv_label_create(p); lv_label_set_text(o,s); lv_obj_set_pos(o,x,y);

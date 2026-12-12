@@ -31,6 +31,8 @@
 #include "src/system/playback/playlist.h"
 #include "src/system/device/power.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/zero/design.h"
+#include "src/gui/zero/widgets.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/toast.h"
@@ -231,7 +233,6 @@ typedef struct {
 	lv_obj_t *body;	 // fixed-height canvas the rows are placed on
 	lv_obj_t *empty; // "nothing here" message
 	lv_obj_t *corner;	   // the right-hand button strip on the title row
-	lv_obj_t *reverse_btn; // Favourites: the list reversed (newest first)
 	lv_obj_t *play_btn;	   // the circle-play corner button
 	lv_obj_t *play_menu;   // and the card it opens, one per screen
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
@@ -393,6 +394,11 @@ static lv_timer_t *thumb_timer;
 // ---------------------------------------------------------------------------
 
 static unsigned sort_desc_mask;
+// Favourites reversed: the most recently starred track on top. The database
+// returns the list in its own order, oldest first, and reading the index the
+// other way round flips it. Kept in step with sort_is_desc(LIBRARY_LIST_FAVOURITES):
+// one decision, two names -- this one is what SonixLink is told.
+static bool fav_reversed;
 // Which lists run by when their files arrived rather than by name. Same shape
 // as sort_desc_mask, and the two combine: "newest first" is by date, reversed.
 static unsigned sort_added_mask;
@@ -502,6 +508,12 @@ static void sort_set_desc(library_list_t kind, bool desc) {
 		sort_desc_mask &= ~(1u << (unsigned)kind);
 	}
 	config_set_int("library", "sort_desc", (long)sort_desc_mask);
+	// Favourites is the one list whose direction has a second name, in the
+	// config and in what SonixLink is told. The same decision, kept together.
+	if (kind == LIBRARY_LIST_FAVOURITES) {
+		fav_reversed = desc;
+		config_set_int("library", "fav_reversed", desc ? 1 : 0);
+	}
 	config_save();
 }
 
@@ -1245,14 +1257,13 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[6];
+	static lv_obj_t *buttons[5];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
 	buttons[2] = p->play_btn;
-	buttons[3] = p->reverse_btn;
-	buttons[4] = p->sort_btn;
-	buttons[5] = p->search_btn;
-	*count = 6;
+	buttons[3] = p->sort_btn;
+	buttons[4] = p->search_btn;
+	*count = 5;
 	return buttons;
 }
 
@@ -2442,6 +2453,11 @@ static void index_timer_cb(lv_timer_t *timer) {
 	}
 }
 
+// The corner button's two pictures and their tint, defined with the button
+// itself further down; the paints above need them first.
+static void corner_skin_one(lv_obj_t *btn);
+static void corner_tint(lv_obj_t *btn, bool on);
+
 // The reorder button's glyph: the accent while the list is being reordered,
 // ordinary ink the rest of the time.
 //
@@ -2459,13 +2475,26 @@ static void reorder_icon_paint(panel_t *p) {
 	if (glyph) {
 		lv_obj_set_style_image_recolor(glyph, p->reordering ? theme()->accent : theme()->text_primary, 0);
 	}
+	corner_tint(p->reorder_btn, p->reordering);
 }
 
-// Whether this panel's list runs by date rather than by name.
-static bool sort_by_date(const panel_t *p) { return sort_can_date(p->kind, p->filter) && sort_is_added(p->kind); }
+// Whether this panel's list runs by date rather than by name. The favourites
+// always do -- what they are ordered by is when each track was starred -- and
+// the years always run by year, so neither has a mode to pick.
+static bool sort_by_date(const panel_t *p) {
+	if (p->kind == LIBRARY_LIST_FAVOURITES) {
+		return true;
+	}
+	return sort_can_date(p->kind, p->filter) && sort_is_added(p->kind);
+}
 
 // Whether it runs by release year.
-static bool sort_by_year(const panel_t *p) { return sort_can_year(p->kind, p->filter) && sort_is_year(p->kind); }
+static bool sort_by_year(const panel_t *p) {
+	if (p->kind == LIBRARY_LIST_YEARS) {
+		return true;
+	}
+	return sort_can_year(p->kind, p->filter) && sort_is_year(p->kind);
+}
 
 // The sort button's glyph says how the list runs now: by name, by date or by
 // year, and which way. By name and by date the arrow points the way the list
@@ -2483,6 +2512,9 @@ static void sort_icon_paint(panel_t *p) {
 	} else {
 		lv_image_set_src(p->sort_icon, desc ? &icon_sort_za : &icon_sort_az);
 	}
+	// The drawing has one shape for all six orders, so it says only which way
+	// the list reads: accented while it runs backwards.
+	corner_tint(p->sort_btn, desc);
 }
 
 // The strip's own tint is a hand-set colour, so it needs telling when the
@@ -2498,6 +2530,11 @@ static void index_theme_refresh(void) {
 			lv_obj_set_style_bg_color(panels[i]->index_hint, theme()->accent, 0);
 		}
 		reorder_icon_paint(panels[i]);
+		// Every corner button wears one of its two pictures depending on the
+		// theme, and a theme change has to swap them on a page already built.
+		for (uint32_t k = 0; k < lv_obj_get_child_count(panels[i]->corner); k++) {
+			corner_skin_one(lv_obj_get_child(panels[i]->corner, (int32_t)k));
+		}
 	}
 }
 
@@ -2705,7 +2742,14 @@ static void row_clicked_cb(lv_event_t *e) {
 }
 
 // One of the small transparent glyph buttons that sit on the title row.
-static lv_obj_t *corner_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv_event_cb_t cb, panel_t *p) {
+//
+// Two pictures, never both: the ordinary glyph, and the ZERO drawing of the
+// same thing for the ZERO theme. Which one is up is corner_skin_one()'s to
+// say, because the theme can change while the page exists. `zero_mode` is the
+// drawing, or -1 for a button ZERO has no drawing for -- it then keeps the
+// glyph in both themes.
+static lv_obj_t *corner_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv_event_cb_t cb, panel_t *p,
+							   int zero_mode) {
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, CORNER_BUTTON_SIZE, CORNER_BUTTON_SIZE);
 	lv_obj_set_style_bg_opa(btn, LV_OPA_TRANSP, 0);
@@ -2720,7 +2764,34 @@ static lv_obj_t *corner_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv
 	lv_obj_add_style(image, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(image, LV_OPA_COVER, 0);
 	lv_obj_center(image);
+
+	if (zero_mode >= 0) {
+		lv_obj_t *art = zero_art(btn, zero_mode, 48, 48);
+		lv_obj_center(art);
+	}
+	corner_skin_one(btn);
 	return btn;
+}
+
+// Which of a button's two pictures is showing.
+static void corner_skin_one(lv_obj_t *btn) {
+	if (!btn || lv_obj_get_child_count(btn) < 2) {
+		return;
+	}
+	lv_obj_set_hidden(lv_obj_get_child(btn, 0), theme_is_zero());
+	lv_obj_set_hidden(lv_obj_get_child(btn, 1), !theme_is_zero());
+}
+
+// The drawing takes the accent while its button is on, the way the glyph
+// beside it is recoloured. ZERO_RED is the accent's role, not red: the theme
+// decides what it actually is.
+static void corner_tint(lv_obj_t *btn, bool on) {
+	if (!btn) {
+		return;
+	}
+	if (lv_obj_get_child_count(btn) > 1) {
+		zero_art_set_role(lv_obj_get_child(btn, 1), on ? ZERO_RED : ZERO_WHITE);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -3090,22 +3161,6 @@ static void sort_clicked_cb(lv_event_t *e) {
 	}
 	sort_menu_panel = p;
 	popover_show(lv_event_get_current_target(e), items, n);
-}
-
-// Favourites reversed: the most recently starred track on top. The database
-// returns the list in its own order, oldest first; the button flips it, and
-// while on it carries the accent colour, because it is a state, not an action.
-static bool fav_reversed;
-
-static void reverse_clicked_cb(lv_event_t *e) {
-	panel_t *p = lv_event_get_user_data(e);
-	if (!p) {
-		return;
-	}
-	fav_reversed = !fav_reversed;
-	config_set_int("library", "fav_reversed", fav_reversed ? 1 : 0);
-	config_save();
-	reload_current(p);
 }
 
 // Set while the disc button swaps an artist's tracks for their records or back:
@@ -3797,7 +3852,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// alphabetically. Only ever shown on an artist's own track list.
 	p->album_btn = NULL;
 	if (is_tracks) {
-		p->album_btn = corner_button(p->corner, &icon_album_corner, album_order_clicked_cb, p);
+		p->album_btn = corner_button(p->corner, &icon_album_corner, album_order_clicked_cb, p, ZERO_ICON_MUSIC_BASE + 1);
 	}
 
 	// Hand-ordering, on the playlists only. Created before the play button
@@ -3805,40 +3860,35 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// leftmost, and this one belongs to the left of circle-play.
 	p->reorder_btn = NULL;
 	if (is_tracks) {
-		p->reorder_btn = corner_button(p->corner, &icon_reorder, reorder_clicked_cb, p);
+		p->reorder_btn = corner_button(p->corner, &icon_reorder, reorder_clicked_cb, p, 5);
 	}
 
 	// Ways to start the whole of what the list is showing. Built on every
 	// panel: which lists actually wear it is medialist_open()'s to decide.
-	p->play_btn = corner_button(p->corner, &icon_circle_play, play_menu_clicked_cb, p);
+	p->play_btn = corner_button(p->corner, &icon_circle_play, play_menu_clicked_cb, p, ZERO_ICON_PLAY);
 
 	// The Favourites reverse button, to the left of shuffle: created before
 	// it, so the flex row lays the two out in that order.
-	p->reverse_btn = NULL;
-	if (is_tracks) {
-		p->reverse_btn = corner_button(p->corner, &icon_arrow_down_up, reverse_clicked_cb, p);
-	}
-
 	// A-Z, and Z-A when it has been pressed.
-	p->sort_btn = corner_button(p->corner, &icon_sort_az, sort_clicked_cb, p);
+	p->sort_btn = corner_button(p->corner, &icon_sort_az, sort_clicked_cb, p, ZERO_ICON_SORT);
 	p->sort_icon = lv_obj_get_child(p->sort_btn, 0);
 
 	// The library search, left of nothing and right of everything: the corner
 	// shelf runs to the right edge, so this is the top-right corner's own
 	// button, as the magnifier is on the Music page. Built on every panel;
 	// which lists actually wear it is medialist_open()'s to decide.
-	p->search_btn = corner_button(p->corner, &icon_search, search_clicked_cb, p);
+	p->search_btn = corner_button(p->corner, &icon_search, search_clicked_cb, p, ZERO_ICON_SEARCH);
 
 	// Selection mode's buttons, last so that they sit at the right edge: add
 	// the chosen rows to the queue, to the favourites, to a playlist, take them
 	// out of the favourites or of this playlist, and leave the mode.
 	// sel_buttons_show() picks four of them.
-	p->sel_queue_btn = corner_button(p->corner, &icon_list_queue, sel_queue_cb, p);
-	p->sel_fav_btn = corner_button(p->corner, &icon_star_plus, sel_fav_cb, p);
-	p->sel_add_btn = corner_button(p->corner, &icon_list_plus, sel_add_cb, p);
-	p->sel_unfav_btn = corner_button(p->corner, &icon_star_x, sel_unfav_cb, p);
-	p->sel_unlist_btn = corner_button(p->corner, &icon_list_x, sel_unlist_cb, p);
-	p->sel_close_btn = corner_button(p->corner, &icon_close, sel_close_cb, p);
+	p->sel_queue_btn = corner_button(p->corner, &icon_list_queue, sel_queue_cb, p, -1);
+	p->sel_fav_btn = corner_button(p->corner, &icon_star_plus, sel_fav_cb, p, -1);
+	p->sel_add_btn = corner_button(p->corner, &icon_list_plus, sel_add_cb, p, -1);
+	p->sel_unfav_btn = corner_button(p->corner, &icon_star_x, sel_unfav_cb, p, -1);
+	p->sel_unlist_btn = corner_button(p->corner, &icon_list_x, sel_unlist_cb, p, -1);
+	p->sel_close_btn = corner_button(p->corner, &icon_close, sel_close_cb, p, -1);
 
 	// The bin, a red disc in the bottom right corner rather than one more
 	// button in the corner above: it is the one choice here that cannot be
@@ -5012,9 +5062,13 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 		kind == LIBRARY_LIST_TRACKS && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST);
 	bool artist_records_page =
 		artist_albums && (filter == LIBRARY_FILTER_ARTIST || filter == LIBRARY_FILTER_ALBUM_ARTIST);
+	// Every list the database can read backwards can be ordered: the name
+	// lists, the favourites, the most played, the genres and the years all run
+	// ascending and are simply read the other way round.
 	bool sortable = (kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
 					(kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
-					kind == LIBRARY_LIST_ALBUM_ARTISTS;
+					kind == LIBRARY_LIST_ALBUM_ARTISTS || kind == LIBRARY_LIST_FAVOURITES ||
+					kind == LIBRARY_LIST_MOST_PLAYED || kind == LIBRARY_LIST_GENRES || kind == LIBRARY_LIST_YEARS;
 
 	bool want_album = artist_tracks || artist_records_page;
 	// The circle-play menu, wherever "play all of this" is a question worth
@@ -5035,7 +5089,6 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	}
 
 	bool want_sort = sortable;
-	bool want_reverse = kind == LIBRARY_LIST_FAVOURITES;
 	// A playlist is the only list whose order belongs to the user. Every other
 	// one comes back from the database in an order the database decides, and
 	// dragging a row in it would have nowhere to be written down.
@@ -5049,14 +5102,12 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// indexes, except the tracks of one record (they are all on screen
 	// already) and the lists built from file paths, whose rows are paths
 	// rather than library entries.
-	bool album_tracks = kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM;
-	bool want_search = !p->from_paths && !album_tracks;
+	bool want_search = !p->from_paths;
 
 	show_corner(p->reorder_btn, want_reorder);
 	show_corner(p->album_btn, want_album);
 	show_corner(p->play_btn, want_play);
 	show_corner(p->sort_btn, want_sort);
-	show_corner(p->reverse_btn, want_reverse);
 	show_corner(p->search_btn, want_search);
 
 	// The heading stops where the corner shelf starts, and the shelf is a
@@ -5064,7 +5115,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// many buttons to clear rather than the one settingsrow_title() assumes. A
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
-	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
+	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) +
 						 (want_reorder ? 1 : 0) + (want_search ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
@@ -5074,11 +5125,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 		// action that happens once.
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->album_btn, 0),
 									   artist_albums ? theme()->accent : theme()->text_primary, 0);
-	}
-	if (p->reverse_btn) {
-		// Lit in the accent colour for as long as the list is reversed.
-		lv_obj_set_style_image_recolor(lv_obj_get_child(p->reverse_btn, 0),
-									   fav_reversed ? theme()->accent : theme()->text_primary, 0);
+		corner_tint(p->album_btn, artist_albums);
 	}
 	bool by_date = sort_by_date(p) || sort_by_year(p);
 	sort_icon_paint(p);
@@ -5103,7 +5150,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// again. Reversed favourites are the same list read backwards as well: the
 	// database returns it oldest-starred first, and with the button on, the
 	// newest belongs on top.
-	bool desc = (sortable && sort_desc) || (kind == LIBRARY_LIST_FAVOURITES && fav_reversed);
+	bool desc = sortable && sort_desc;
 
 	// Most played starts out empty for a reason of its own: nothing has been
 	// listened to long enough yet, not a library still to scan. Its note is
@@ -5206,7 +5253,6 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	show_corner(p->play_btn, true);
 	show_corner(p->sort_btn, false);
 	show_corner(p->album_btn, false);
-	show_corner(p->reverse_btn, false);
 	show_corner(p->search_btn, false);
 	p->corner_slots = 1;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, 1);
@@ -5282,6 +5328,14 @@ void medialist_init(gui_config_t *cfg) {
 	artist_records = config_get_int("library", "artist_records", 0) != 0;
 	load_view_settings();
 	fav_reversed = config_get_int("library", "fav_reversed", 0) != 0;
+	// This one decision had two settings once. Whichever the config carries,
+	// both say the same thing from here on.
+	if (fav_reversed && !(sort_desc_mask & (1u << (unsigned)LIBRARY_LIST_FAVOURITES))) {
+		sort_desc_mask |= 1u << (unsigned)LIBRARY_LIST_FAVOURITES;
+		config_set_int("library", "sort_desc", (long)sort_desc_mask);
+	} else {
+		fav_reversed = (sort_desc_mask & (1u << (unsigned)LIBRARY_LIST_FAVOURITES)) != 0;
+	}
 
 	panel_names.screen = medialist_screen;
 	panel_tracks.screen = medialist_tracks_screen;
@@ -5298,8 +5352,9 @@ void medialist_init(gui_config_t *cfg) {
 	}
 	// The records of one artist carry the disc button too, lit, to go back to
 	// the tracks; leftmost, as on the track list.
-	panel_artist_albums.album_btn =
-		corner_button(panel_artist_albums.corner, &icon_album_corner, album_order_clicked_cb, &panel_artist_albums);
+	panel_artist_albums.album_btn = corner_button(panel_artist_albums.corner, &icon_album_corner,
+												  album_order_clicked_cb, &panel_artist_albums,
+												  ZERO_ICON_MUSIC_BASE + 1);
 	lv_obj_move_to_index(panel_artist_albums.album_btn, 0);
 
 	thumb_timer = lv_timer_create(thumb_timer_cb, THUMB_POLL_MS, NULL);
@@ -5334,7 +5389,7 @@ void medialist_list_order(library_list_t kind, library_filter_t filter, library_
 		*order = sort_order;
 	}
 	if (desc) {
-		*desc = (sortable && sort_desc) || (kind == LIBRARY_LIST_FAVOURITES && fav_reversed);
+		*desc = sortable && sort_desc;
 	}
 }
 

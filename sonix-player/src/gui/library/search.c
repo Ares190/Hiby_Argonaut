@@ -74,6 +74,7 @@ static lv_obj_t *results;	  // the scrolling list
 static lv_obj_t *body;		  // inside it, as tall as every hit of the category
 static lv_obj_t *empty_label; // "no results"
 static void search_keyboard_show(bool visible);
+static void pills_show(bool on);
 static int results_top; // where the scrolling area starts
 static int screen_h;
 static int keyboard_height;
@@ -85,6 +86,11 @@ static library_index_t *cat_ix[CAT_COUNT];
 static int cat_count[CAT_COUNT];
 static int cat_scroll[CAT_COUNT];
 static category_t current_cat = CAT_TRACKS;
+
+// -1 while the page stands for the whole library and shows the three pills;
+// one of the categories when it was opened from a list of that kind of thing,
+// where asking for the others would be answering a question nobody asked.
+static int locked_cat = -1;
 
 typedef struct {
 	lv_obj_t *button;
@@ -647,7 +653,7 @@ static void results_clear(void) {
 	}
 	searched[0] = '\0';
 	lv_obj_set_height(body, 0);
-	lv_obj_set_hidden(pills, true);
+	pills_show(locked_cat < 0);
 	lv_obj_set_hidden(results, true);
 	lv_obj_set_hidden(empty_label, true);
 }
@@ -674,6 +680,11 @@ static void run_search(const char *query, bool keep_place) {
 	snprintf(searched, sizeof(searched), "%s", wanted);
 	int total = 0;
 	for (int i = 0; i < CAT_COUNT; i++) {
+		// A search opened from one list answers only that kind: the reader is
+		// in All tracks and wants tracks.
+		if (locked_cat >= 0 && i != locked_cat) {
+			continue;
+		}
 		cat_ix[i] = library_index_open(CAT_KIND[i], LIBRARY_FILTER_SEARCH, wanted, LIBRARY_ORDER_DEFAULT, false);
 		cat_count[i] = library_index_count(cat_ix[i]);
 		total += cat_count[i];
@@ -694,7 +705,8 @@ static void run_search(const char *query, bool keep_place) {
 	}
 
 	// The category last looked at, while it has hits; else the first that has.
-	category_t cat = was;
+	// A search opened on one kind has only that kind to show.
+	category_t cat = locked_cat >= 0 ? (category_t)locked_cat : was;
 	if (cat_count[cat] == 0) {
 		for (int i = 0; i < CAT_COUNT; i++) {
 			if (cat_count[i] > 0) {
@@ -703,7 +715,7 @@ static void run_search(const char *query, bool keep_place) {
 			}
 		}
 	}
-	lv_obj_set_hidden(pills, false);
+	pills_show(locked_cat < 0);
 	lv_obj_set_hidden(results, false);
 	show_category(cat);
 }
@@ -760,9 +772,19 @@ static void kb_search_cb(lv_event_t *e) {
 // freed space when the keyboard goes away. Full height with a keyboard's worth
 // of bottom padding instead would let the list scroll far past its last row and
 // slide the hits under the keys.
+// Whether the pill row is showing, which the layout needs to know to hand its
+// height back to the results when it is not.
+static bool pills_up;
+
+static void pills_show(bool on) {
+	pills_up = on;
+	lv_obj_set_hidden(pills, !on);
+}
+
 static void layout_results(void) {
 	bool kb_visible = keyboard_is_visible(keyboard);
-	int top = results_top + SEARCH_PILLS_H + SEARCH_PILLS_GAP;
+	int top = results_top + (pills_up ? SEARCH_PILLS_H + SEARCH_PILLS_GAP : 0);
+	lv_obj_align(results, LV_ALIGN_TOP_LEFT, 0, top);
 	int height = screen_h - top - (kb_visible ? keyboard_height : 0);
 	if (height < 60) {
 		height = 60;
@@ -820,9 +842,20 @@ static void refresh_theme(void) {
 
 // ---------------------------------------------------------------------------
 
-void search_open(void) { switch_screen(search_screen); }
+void search_open(void) {
+	// The library as a whole: the three pills are up before anything is typed.
+	locked_cat = -1;
+	pills_show(true);
+	layout_results();
+	switch_screen(search_screen);
+}
 
 void search_open_category(int category) {
+	// One kind of thing, from the list that knows which: no pills here, the
+	// question is already asked.
+	locked_cat = (category >= 0 && category < CAT_COUNT) ? category : -1;
+	pills_show(locked_cat < 0);
+	layout_results();
 	if (category >= 0 && category < CAT_COUNT && (category_t)category != current_cat) {
 		category_t want = (category_t)category;
 		// A query from an earlier visit may still be able to answer the
@@ -906,7 +939,7 @@ void search_init(gui_config_t *cfg) {
 		pill[i] = pill_create((category_t)i);
 	}
 	pills_paint();
-	lv_obj_set_hidden(pills, true);
+	pills_show(locked_cat < 0);
 
 	results = lv_obj_create(search_screen);
 	lv_obj_set_width(results, cfg->screen_width);
