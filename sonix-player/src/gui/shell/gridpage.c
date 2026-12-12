@@ -168,11 +168,32 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	}
 }
 
+static void update_remembered(lv_obj_t *grid, const grid_entry_t *entries, int count) {
+	for (grid_skin_t *g = grids; g; g = g->next) {
+		if (g->grid != grid) {
+			continue;
+		}
+		grid_entry_t *copy = NULL;
+		if (count > 0) {
+			copy = malloc((size_t)count * sizeof(*copy));
+			if (!copy) {
+				return;
+			}
+			memcpy(copy, entries, (size_t)count * sizeof(*copy));
+		}
+		free(g->entries);
+		g->entries = copy;
+		g->count = count;
+		return;
+	}
+}
+
 void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
 						  int rows, bool clear_corner_buttons) {
 	if (!grid) {
 		return;
 	}
+	update_remembered(grid, entries, count);
 	lv_obj_clean(grid);
 
 	int top = clear_corner_buttons ? settingsrow_content_top(cfg) : cfg->top_bar_height;

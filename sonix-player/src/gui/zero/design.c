@@ -159,7 +159,9 @@ int zero_menu_mode(const char *tag) {
   {"music_genres",20},{"music_year",21},{"favourites",22},{"music_most_played",23},{"playlists",24},{"music_browse",25},
   {"wi_fi",32},{"bluetooth",2},{"airplay",33},{"transfer",34},{"sonixlink",35},{"dlna",36},
   {"tidal",37},{"qobuz",38},{"radio",39},{"podcasts",40},
-  {"subsonic",48},
+  {"subsonic",48},{"search",26},{"favourite_tracks",22},{"favourite_albums",17},{"favourite_artists",18},
+  {"recently_added",21},{"new_playlist",24},{"random_songs",16},{"downloaded_music",25},{"downloads",27},
+  {"wi_fi_settings",32},{"sign_in",35},{"genres",20},
   {"dac",41},{"gearboy",42},{"flappy_bird",43},{"metronome",44},{"books",45},{"file_explorer",25},
   {"audiobook_library",45},{"audiobook_series",47},{"audiobook_authors",18},{"audiobook_continue",46}
  };

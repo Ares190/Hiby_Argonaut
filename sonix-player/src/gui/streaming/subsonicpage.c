@@ -10,6 +10,7 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
+#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
 #include "src/gui/shell/popover.h"
@@ -2068,8 +2069,9 @@ static void open_login_cb(lv_event_t *e) {
 // the main page
 // ---------------------------------------------------------------------------
 
-static lv_obj_t *home_container;
+static lv_obj_t *home_grid;
 static lv_obj_t *settings_btn;
+static gui_config_t *home_cfg;
 
 static void update_corner_buttons(void) {
 	if (!settings_btn) {
@@ -2264,12 +2266,6 @@ static void open_playlists_cb(lv_event_t *e) {
 	run(&job, "loading");
 }
 
-static void simple_job_cb(lv_event_t *e) {
-	job_t job = {0};
-	job.kind = (job_kind_t)(intptr_t)lv_event_get_user_data(e);
-	run(&job, "loading");
-}
-
 static void open_wifi_settings_cb(lv_event_t *e) {
 	(void)e;
 	switch_screen(wifisettings_screen);
@@ -2285,56 +2281,63 @@ static bool wifi_is_connected(void) {
 #endif
 }
 
+static void home_job(job_kind_t kind) {
+	job_t job = {0};
+	job.kind = kind;
+	run(&job, "loading");
+}
+
+static void act_search(void) { open_search_cb(NULL); }
+static void act_fav_songs(void) { home_job(JOB_FAV_SONGS); }
+static void act_fav_albums(void) { home_job(JOB_FAV_ALBUMS); }
+static void act_fav_artists(void) { home_job(JOB_FAV_ARTISTS); }
+static void act_albums(void) { home_job(JOB_ALBUMS); }
+static void act_artists(void) { home_job(JOB_ARTISTS); }
+static void act_genres(void) { home_job(JOB_GENRES); }
+static void act_newest(void) { home_job(JOB_NEWEST); }
+static void act_random(void) { home_job(JOB_RANDOM); }
+static void act_playlists(void) { open_playlists_cb(NULL); }
+static void act_new_playlist(void) { open_new_playlist_cb(NULL); }
+static void act_downloaded(void) { open_downloaded_cb(NULL); }
+static void act_downloads(void) { open_downloads_cb(NULL); }
+static void act_wifi(void) { open_wifi_settings_cb(NULL); }
+static void act_login(void) { open_login_cb(NULL); }
+
 static void rebuild_home(void) {
-	lv_obj_clean(home_container);
+	grid_entry_t entries[16];
+	int n = 0;
+
+#define HOME_TILE(label, icon, action) entries[n++] = (grid_entry_t){(label), (icon), NULL, (action)}
 
 	if (offline_mode) {
-		update_corner_buttons();
-		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
-		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
-		return;
+		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
+		HOME_TILE("downloads", &icon_download, act_downloads);
+	} else if (!wifi_is_connected()) {
+		HOME_TILE("wi_fi_settings", &icon_wifi, act_wifi);
+		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
+		HOME_TILE("downloads", &icon_download, act_downloads);
+	} else if (!subsonic_logged_in()) {
+		HOME_TILE("sign_in", &icon_music_settings, act_login);
+		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
+		HOME_TILE("downloads", &icon_download, act_downloads);
+	} else {
+		HOME_TILE("search", &icon_search, act_search);
+		HOME_TILE("favourite_tracks", &icon_heart, act_fav_songs);
+		HOME_TILE("favourite_albums", &icon_album, act_fav_albums);
+		HOME_TILE("favourite_artists", &icon_artist, act_fav_artists);
+		HOME_TILE("albums", &icon_album, act_albums);
+		HOME_TILE("artists", &icon_artist, act_artists);
+		HOME_TILE("genres", &icon_genre, act_genres);
+		HOME_TILE("recently_added", &icon_music_note, act_newest);
+		HOME_TILE("playlists", &icon_menu_playlist, act_playlists);
+		HOME_TILE("new_playlist", &icon_playlist_overwrite_alert, act_new_playlist);
+		HOME_TILE("random_songs", &icon_music_note, act_random);
+		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
+		HOME_TILE("downloads", &icon_download, act_downloads);
 	}
+#undef HOME_TILE
 
-	if (!wifi_is_connected()) {
-		update_corner_buttons();
-		lv_obj_t *note = lv_label_create(home_container);
-		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-		lv_obj_set_width(note, lv_pct(100));
-		lv_obj_add_style(note, &theme_style_text, 0);
-		lv_obj_set_style_text_font(note, &font_ui_22, 0);
-		lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_set_style_pad_hor(note, 4, 0);
-		lv_obj_set_style_pad_top(note, 14, 0);
-		lv_label_set_text(note, tr("enable_wi_fi_first"));
-		lv_obj_t *row = settingsrow_add(home_container, "wi_fi_settings", NULL, open_wifi_settings_cb, NULL);
-		lv_obj_set_style_margin_top(row, 16, 0);
-		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
-		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
-		return;
-	}
-
-	if (!subsonic_logged_in()) {
-		update_corner_buttons();
-		settingsrow_add(home_container, "sign_in", NULL, open_login_cb, NULL);
-		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
-		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
-		return;
-	}
-
-	settingsrow_add(home_container, "search", NULL, open_search_cb, NULL);
-	settingsrow_add(home_container, "favourite_tracks", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_SONGS);
-	settingsrow_add(home_container, "favourite_albums", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_ALBUMS);
-	settingsrow_add(home_container, "favourite_artists", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_ARTISTS);
-	settingsrow_add(home_container, "albums", NULL, simple_job_cb, (void *)(intptr_t)JOB_ALBUMS);
-	settingsrow_add(home_container, "artists", NULL, simple_job_cb, (void *)(intptr_t)JOB_ARTISTS);
-	settingsrow_add(home_container, "genres", NULL, simple_job_cb, (void *)(intptr_t)JOB_GENRES);
-	settingsrow_add(home_container, "recently_added", NULL, simple_job_cb, (void *)(intptr_t)JOB_NEWEST);
-	settingsrow_add(home_container, "playlists", NULL, open_playlists_cb, NULL);
-	settingsrow_add(home_container, "new_playlist", NULL, open_new_playlist_cb, NULL);
-	settingsrow_add(home_container, "random_songs", NULL, simple_job_cb, (void *)(intptr_t)JOB_RANDOM);
-	settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
-	settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
-
+	gridpage_set_entries(home_grid, home_cfg, entries, n, 2, 3, true);
 	update_corner_buttons();
 }
 
@@ -2407,9 +2410,11 @@ void subsonicpage_init(gui_config_t *cfg) {
 	}
 
 	subsonic_screen = lv_obj_create(NULL);
-	home_container = settingsrow_page(subsonic_screen, cfg, "subsonic");
+	home_cfg = cfg;
+	home_grid = gridpage_build(subsonic_screen, cfg, NULL, 0, 2, 3, true);
+	gridpage_set_scrolling(home_grid);
 
-	settingsrow_title_corner_slots(settingsrow_page_title(subsonic_screen), cfg, 1);
+	settingsrow_title_corner_slots(settingsrow_title(subsonic_screen, cfg, "subsonic"), cfg, 1);
 	settings_btn = corner_button(cfg, 0, &icon_music_settings, open_settings_cb);
 
 	build_list_page(cfg);
@@ -2440,5 +2445,5 @@ void subsonicpage_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(subsonic_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_attach_back_gesture(subsonic_screen);
 	player_sheet_attach_drag(subsonic_screen, true);
-	player_sheet_attach_drag(home_container, true);
+
 }
