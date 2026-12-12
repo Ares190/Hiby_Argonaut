@@ -427,6 +427,29 @@ static bool pull_can_start(void *user, const lv_point_t *at) {
 	return at->y < area.y1 + lv_area_get_height(&area) / 2;
 }
 
+// The tileset interface, for the page that arranges tiles: the enum behind
+// these is this page's own, and the arranging page sees only numbers.
+static int tileset_in_use_count(void) { return music_tiles_in_use_count(); }
+static int tileset_in_use_at(int position) { return (int)music_tiles_in_use_at(position); }
+static int tileset_hidden_count(void) { return music_tiles_hidden_count(); }
+static int tileset_hidden_at(int position) { return (int)music_tiles_hidden_at(position); }
+static void tileset_move_in_use(int tile, int position) { music_tiles_move_in_use((music_tile_t)tile, position); }
+static bool tileset_move_hidden(int tile, int position) { return music_tiles_move_hidden((music_tile_t)tile, position); }
+static const char *tileset_tag(int tile) { return music_tile_tag((music_tile_t)tile); }
+static const lv_image_dsc_t *tileset_icon(int tile) { return music_tile_icon((music_tile_t)tile); }
+
+const tileset_t music_tileset = {
+	.count = MUSIC_TILE_COUNT,
+	.in_use_count = tileset_in_use_count,
+	.in_use_at = tileset_in_use_at,
+	.hidden_count = tileset_hidden_count,
+	.hidden_at = tileset_hidden_at,
+	.move_in_use = tileset_move_in_use,
+	.move_hidden = tileset_move_hidden,
+	.tag = tileset_tag,
+	.icon = tileset_icon,
+};
+
 void music_init(gui_config_t *cfg) {
 	// Built empty and filled from the saved order. With more tiles than the
 	// three rows other sections have, the page scrolls to the rest.

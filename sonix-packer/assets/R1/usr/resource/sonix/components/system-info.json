@@ -1,7 +1,7 @@
 {
     "device-name": "HiBy R1",
     "dac-info": "Cirrus Logic CS43131",
-    "OS_version": "1.3.5.6",
-    "build_version": "121220261026",
+    "OS_version": "1.3.5.7",
+    "build_version": "121220261106",
     "ota-repo": "Ares190/Hiby_Argonaut"
 }

@@ -2,6 +2,7 @@
 #define MUSIC_H
 
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/tileset.h"
 
 #include "lvgl/lvgl.h"
 
@@ -49,6 +50,10 @@ const lv_image_dsc_t *music_tile_icon(music_tile_t tile);
 
 // The page's tiles made again from the saved order.
 void music_rebuild_tiles(void);
+
+// These tiles seen through the interface the arranging page works against, so
+// that page does not have to know whose tiles it is arranging.
+extern const tileset_t music_tileset;
 
 // Whether pulling down on the tiles, or on the library lists they open, checks
 // for new music (libraryscan_check_now). Remembered in [music] pull_to_check, on unless

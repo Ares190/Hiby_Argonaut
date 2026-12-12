@@ -2,6 +2,7 @@
 #define MUSICTILES_H
 
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/tileset.h"
 
 #include "lvgl/lvgl.h"
 
@@ -15,5 +16,10 @@
 extern lv_obj_t *musictiles_screen;
 
 void musictiles_init(gui_config_t *cfg);
+
+// Opens the page for one page's tiles -- Música's or Subsonic's -- and shows
+// the two lists of it. The page is shared: whichever set is handed over is the
+// one being arranged.
+void musictiles_arrange(const tileset_t *set);
 
 #endif /* MUSICTILES_H */

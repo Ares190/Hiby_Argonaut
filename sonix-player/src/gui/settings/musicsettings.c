@@ -1494,14 +1494,22 @@ static void allow_delete_cb(lv_event_t *e) {
 	medialist_set_allow_delete(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+// The page that arranges Música's own tiles. The same page arranges
+// Subsonic's: it is handed the set and knows nothing about whose it is.
+static void rearrange_main_page_cb(lv_event_t *e) {
+	(void)e;
+	musictiles_arrange(&music_tileset);
+}
+
 static void build_library_page(gui_config_t *cfg) {
+
 	library_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(library_screen, cfg, "musicsettings_library");
 	settingsrow_title_corner_slots(settingsrow_page_title(library_screen), cfg, 0);
 
 	// Which tiles the Music page shows, and in what order.
 	musictiles_init(cfg);
-	settingsrow_add(container, "musicsettings_rearrange_main_page", NULL, switch_screen_cb, musictiles_screen);
+	settingsrow_add(container, "musicsettings_rearrange_main_page", NULL, rearrange_main_page_cb, NULL);
 
 	// The album carousel. Off by default: it is a second way into the records,
 	// not a replacement for the list, and the covers it draws are decoded at a

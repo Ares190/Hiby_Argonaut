@@ -4,6 +4,7 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/tileset.h"
 #include "src/gui/library/music.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -66,12 +67,18 @@ static lv_obj_t *body;
 static lv_obj_t *in_use_count;
 static lv_obj_t *others_heading;
 static lv_obj_t *drop_line;
-static entry_t entries[MUSIC_TILE_COUNT];
+// No page has more tiles than this; the array is this wide whatever the set.
+#define TILESET_MAX 16
 
-// Which tile each row is showing. The first music_tiles_in_use_count() rows
+// Whichever page's tiles are on the table right now.
+static const tileset_t *set;
+
+static entry_t entries[TILESET_MAX];
+
+// Which tile each row is showing. The first set->in_use_count() rows
 // are the page's, the rest the ones left out. Rebuilt at every repaint, so the
 // drag reads them rather than a number baked in at build time.
-static music_tile_t row_button[MUSIC_TILE_COUNT];
+static int row_button[TILESET_MAX];
 static int row_count;
 
 // The row being carried, or -1.
@@ -87,37 +94,37 @@ static void refresh_async(void *unused);
 static int in_use_top(void) { return HEADING_H; }
 
 static int others_heading_y(void) {
-	int n = music_tiles_in_use_count();
+	int n = set->in_use_count();
 	return in_use_top() + (n < LIST_MIN_ROWS ? LIST_MIN_ROWS : n) * ROW_PITCH + 8;
 }
 
 static int others_top(void) { return others_heading_y() + HEADING_H; }
 
 static void refresh(void) {
-	int in_n = music_tiles_in_use_count();
-	int out_n = music_tiles_hidden_count();
+	int in_n = set->in_use_count();
+	int out_n = set->hidden_count();
 	row_count = 0;
 
-	for (int i = 0; i < in_n && row_count < MUSIC_TILE_COUNT; i++, row_count++) {
-		row_button[row_count] = music_tiles_in_use_at(i);
+	for (int i = 0; i < in_n && row_count < TILESET_MAX; i++, row_count++) {
+		row_button[row_count] = set->in_use_at(i);
 		lv_obj_set_y(entries[row_count].row, in_use_top() + i * ROW_PITCH);
 	}
-	for (int i = 0; i < out_n && row_count < MUSIC_TILE_COUNT; i++, row_count++) {
-		row_button[row_count] = music_tiles_hidden_at(i);
+	for (int i = 0; i < out_n && row_count < TILESET_MAX; i++, row_count++) {
+		row_button[row_count] = set->hidden_at(i);
 		lv_obj_set_y(entries[row_count].row, others_top() + i * ROW_PITCH);
 	}
 
-	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
+	for (int i = 0; i < TILESET_MAX; i++) {
 		if (i >= row_count) {
 			lv_obj_set_hidden(entries[i].row, true);
 			continue;
 		}
 		lv_obj_set_hidden(entries[i].row, false);
-		lv_image_set_src(entries[i].icon, music_tile_icon(row_button[i]));
-		lv_label_set_text(entries[i].name, tr(music_tile_tag(row_button[i])));
+		lv_image_set_src(entries[i].icon, set->icon(row_button[i]));
+		lv_label_set_text(entries[i].name, tr(set->tag(row_button[i])));
 	}
 
-	lv_label_set_text_fmt(in_use_count, "%d/%d", in_n, MUSIC_TILE_COUNT);
+	lv_label_set_text_fmt(in_use_count, "%d/%d", in_n, set->count);
 	lv_obj_set_y(others_heading, others_heading_y() + 10);
 
 	int rows_below = out_n < LIST_MIN_ROWS ? LIST_MIN_ROWS : out_n;
@@ -148,7 +155,7 @@ static target_t target_at(lv_point_t point) {
 	target_t t;
 	t.in_use = y < others_heading_y();
 	int top = t.in_use ? in_use_top() : others_top();
-	int count = t.in_use ? music_tiles_in_use_count() : music_tiles_hidden_count();
+	int count = t.in_use ? set->in_use_count() : set->hidden_count();
 	t.at = (y - top + ROW_PITCH / 2) / ROW_PITCH;
 	if (t.at < 0) {
 		t.at = 0;
@@ -180,7 +187,7 @@ static void carried_look(int index, bool on) {
 // The gap is counted with the carried row in place; once it is lifted out,
 // every gap below it in its own list is one earlier.
 static void drop(int index, target_t t) {
-	int in_n = music_tiles_in_use_count();
+	int in_n = set->in_use_count();
 	bool from_in_use = index < in_n;
 	int from = from_in_use ? index : index - in_n;
 	int at = t.at;
@@ -191,8 +198,8 @@ static void drop(int index, target_t t) {
 		return;
 	}
 	if (t.in_use) {
-		music_tiles_move_in_use(row_button[index], at);
-	} else if (!music_tiles_move_hidden(row_button[index], at)) {
+		set->move_in_use(row_button[index], at);
+	} else if (!set->move_hidden(row_button[index], at)) {
 		toast_error("musictiles_keep_one");
 	}
 }
@@ -351,7 +358,16 @@ static void make_row(entry_t *entry, int width) {
 	lv_obj_add_event_cb(entry->grip, drag_cb, LV_EVENT_PRESS_LOST, NULL);
 }
 
+void musictiles_arrange(const tileset_t *tiles) {
+	if (!tiles) {
+		return;
+	}
+	set = tiles;
+	switch_screen(musictiles_screen);
+}
+
 void musictiles_init(gui_config_t *cfg) {
+	set = &music_tileset;
 	musictiles_screen = lv_obj_create(NULL);
 	lv_obj_add_style(musictiles_screen, &theme_style_screen, 0);
 
@@ -379,7 +395,7 @@ void musictiles_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(in_use_count, &font_ui_22, 0);
 	lv_obj_align(in_use_count, LV_ALIGN_TOP_RIGHT, -4, 10);
 
-	for (int i = 0; i < MUSIC_TILE_COUNT; i++) {
+	for (int i = 0; i < TILESET_MAX; i++) {
 		make_row(&entries[i], width);
 	}
 

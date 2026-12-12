@@ -20,6 +20,7 @@
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/spinner.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/settings/musictiles.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
 #include "src/gui/streaming/qobuzart.h"
@@ -2446,6 +2447,13 @@ static void scrobble_toggled_cb(lv_event_t *e) {
 	subsonic_set_scrobble_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+// The page that arranges the home's tiles, the same one that arranges
+// Música's: it is handed this page's tiles and knows nothing else about it.
+static void rearrange_home_cb(lv_event_t *e) {
+	(void)e;
+	musictiles_arrange(&subsonic_tileset);
+}
+
 static void build_settings_page(gui_config_t *cfg) {
 	settings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "subsonic");
@@ -2456,6 +2464,9 @@ static void build_settings_page(gui_config_t *cfg) {
 	lv_obj_add_style(account, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(account, &font_ui_20, 0);
 	lv_label_set_text(account, subsonic_user()[0] ? subsonic_user() : tr("not_signed_in"));
+
+	// Which tiles the home shows, and in what order.
+	settingsrow_add(container, "subsonic_rearrange_home", NULL, rearrange_home_cb, NULL);
 
 	lv_obj_t *scrobble_switch = NULL;
 	settingsrow_toggle(container, "subsonic_scrobble", &scrobble_switch, scrobble_toggled_cb);
@@ -2518,8 +2529,222 @@ static void act_downloads(void) { open_downloads_cb(NULL); }
 static void act_wifi(void) { open_wifi_settings_cb(NULL); }
 static void act_login(void) { open_login_cb(NULL); }
 
+// ---------------------------------------------------------------------------
+// The home's tiles, in an order the reader may set
+//
+// The same arrangement the system player's own Music page has: the tiles can
+// be reordered and some left out, and both lists are kept in the config by the
+// tiles' own names, so a tile a later build adds is simply one the saved lists
+// do not mention and joins the end of the ones in use.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+	const char *id;    // its name in the config, never translated
+	const char *label; // the translation tag of what it is called on screen
+	const lv_image_dsc_t *icon;
+	void (*action)(void);
+} sub_tile_t;
+
+static const sub_tile_t SUB_TILES[] = {
+	{"all_tracks", "music_all_tracks", &icon_menu_all, act_all_tracks},
+	{"albums", "albums", &icon_menu_album, act_albums},
+	{"artists", "artists", &icon_menu_artist, act_artists},
+	{"album_artists", "music_album_artists", &icon_menu_album_artist, act_album_artists},
+	{"genres", "music_genres", &icon_menu_genre, act_genres},
+	{"years", "music_year", &icon_menu_year, act_years},
+	{"favourites", "favourites", &icon_menu_favourites, act_favourites},
+	{"most_played", "music_most_played", &icon_menu_most_played, act_most_played},
+	{"playlists", "playlists", &icon_menu_playlist, act_playlists},
+	{"recently_added", "recently_added", &icon_menu_music, act_newest},
+	{"random_songs", "random_songs", &icon_menu_explorer, act_random},
+	{"downloaded_music", "downloaded_music", &icon_menu_file_explorer, act_downloaded},
+	{"downloads", "downloads", &icon_menu_wifi_transfer, act_downloads},
+};
+#define SUB_TILE_COUNT ((int)(sizeof(SUB_TILES) / sizeof(SUB_TILES[0])))
+
+static int tiles_in_use[SUB_TILE_COUNT];
+static int tiles_in_use_n;
+static int tiles_hidden[SUB_TILE_COUNT];
+static int tiles_hidden_n;
+static bool tiles_loaded;
+
+static int tile_by_id(const char *id, size_t len) {
+	for (int i = 0; i < SUB_TILE_COUNT; i++) {
+		if (strlen(SUB_TILES[i].id) == len && strncmp(SUB_TILES[i].id, id, len) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static bool listed(const int *list, int n, int tile) {
+	for (int i = 0; i < n; i++) {
+		if (list[i] == tile) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static int tiles_parse(const char *text, int *list) {
+	int n = 0;
+	const char *at = text ? text : "";
+	while (*at) {
+		const char *end = strchr(at, ',');
+		size_t len = end ? (size_t)(end - at) : strlen(at);
+		int tile = tile_by_id(at, len);
+		if (tile >= 0 && !listed(tiles_in_use, tiles_in_use_n, tile) && !listed(tiles_hidden, tiles_hidden_n, tile) &&
+			!listed(list, n, tile)) {
+			list[n++] = tile;
+		}
+		if (!end) {
+			break;
+		}
+		at = end + 1;
+	}
+	return n;
+}
+
+static void tiles_save(const char *key, const int *list, int n) {
+	char text[256] = "";
+	size_t used = 0;
+	for (int i = 0; i < n; i++) {
+		int wrote = snprintf(text + used, sizeof(text) - used, "%s%s", i ? "," : "", SUB_TILES[list[i]].id);
+		if (wrote < 0 || (size_t)wrote >= sizeof(text) - used) {
+			break;
+		}
+		used += (size_t)wrote;
+	}
+	config_set("subsonic", key, text);
+}
+
+static void tiles_load(void) {
+	if (tiles_loaded) {
+		return;
+	}
+	tiles_loaded = true;
+	tiles_in_use_n = tiles_parse(config_get("subsonic", "tiles", ""), tiles_in_use);
+	tiles_hidden_n = tiles_parse(config_get("subsonic", "tiles_hidden", ""), tiles_hidden);
+	// Anything the saved lists do not mention is a tile a later build added:
+	// it joins the end of the ones in use, so it is never invisible.
+	for (int i = 0; i < SUB_TILE_COUNT; i++) {
+		if (!listed(tiles_in_use, tiles_in_use_n, i) && !listed(tiles_hidden, tiles_hidden_n, i)) {
+			tiles_in_use[tiles_in_use_n++] = i;
+		}
+	}
+}
+
+static void tiles_store(void) {
+	tiles_save("tiles", tiles_in_use, tiles_in_use_n);
+	tiles_save("tiles_hidden", tiles_hidden, tiles_hidden_n);
+}
+
+// The tileset interface, for the page that arranges tiles.
+static int tileset_in_use_count(void) {
+	tiles_load();
+	return tiles_in_use_n;
+}
+static int tileset_in_use_at(int position) {
+	tiles_load();
+	return (position >= 0 && position < tiles_in_use_n) ? tiles_in_use[position] : 0;
+}
+static int tileset_hidden_count(void) {
+	tiles_load();
+	return tiles_hidden_n;
+}
+static int tileset_hidden_at(int position) {
+	tiles_load();
+	return (position >= 0 && position < tiles_hidden_n) ? tiles_hidden[position] : 0;
+}
+static void tileset_move_in_use(int tile, int position) {
+	tiles_load();
+	if (tile < 0 || tile >= SUB_TILE_COUNT || position < 0) {
+		return;
+	}
+	for (int i = 0; i < tiles_hidden_n; i++) {
+		if (tiles_hidden[i] == tile) {
+			for (int k = i; k < tiles_hidden_n - 1; k++) {
+				tiles_hidden[k] = tiles_hidden[k + 1];
+			}
+			tiles_hidden_n--;
+			break;
+		}
+	}
+	int from = -1;
+	for (int i = 0; i < tiles_in_use_n; i++) {
+		if (tiles_in_use[i] == tile) {
+			from = i;
+			break;
+		}
+	}
+	if (from >= 0) {
+		for (int i = from; i < tiles_in_use_n - 1; i++) {
+			tiles_in_use[i] = tiles_in_use[i + 1];
+		}
+		tiles_in_use_n--;
+	}
+	if (position > tiles_in_use_n) {
+		position = tiles_in_use_n;
+	}
+	for (int i = tiles_in_use_n; i > position; i--) {
+		tiles_in_use[i] = tiles_in_use[i - 1];
+	}
+	tiles_in_use[position] = tile;
+	tiles_in_use_n++;
+	tiles_store();
+	rebuild_home();
+}
+
+static bool tileset_move_hidden(int tile, int position) {
+	tiles_load();
+	if (tile < 0 || tile >= SUB_TILE_COUNT || tiles_in_use_n <= 1) {
+		return false; // one tile always stays on the page
+	}
+	for (int i = 0; i < tiles_in_use_n; i++) {
+		if (tiles_in_use[i] != tile) {
+			continue;
+		}
+		for (int k = i; k < tiles_in_use_n - 1; k++) {
+			tiles_in_use[k] = tiles_in_use[k + 1];
+		}
+		tiles_in_use_n--;
+		break;
+	}
+	if (position < 0) {
+		position = 0;
+	}
+	if (position > tiles_hidden_n) {
+		position = tiles_hidden_n;
+	}
+	for (int i = tiles_hidden_n; i > position; i--) {
+		tiles_hidden[i] = tiles_hidden[i - 1];
+	}
+	tiles_hidden[position] = tile;
+	tiles_hidden_n++;
+	tiles_store();
+	rebuild_home();
+	return true;
+}
+
+static const char *tileset_tag(int tile) { return (tile >= 0 && tile < SUB_TILE_COUNT) ? SUB_TILES[tile].label : ""; }
+static const lv_image_dsc_t *tileset_icon(int tile) {
+	return (tile >= 0 && tile < SUB_TILE_COUNT) ? SUB_TILES[tile].icon : &icon_menu_more;
+}
+
+const tileset_t subsonic_tileset = {
+	.count = SUB_TILE_COUNT,
+	.in_use_count = tileset_in_use_count,
+	.in_use_at = tileset_in_use_at,
+	.hidden_count = tileset_hidden_count,
+	.hidden_at = tileset_hidden_at,
+	.move_in_use = tileset_move_in_use,
+	.move_hidden = tileset_move_hidden,
+	.tag = tileset_tag,
+	.icon = tileset_icon,
+};
+
 static void rebuild_home(void) {
-	grid_entry_t entries[16];
+	grid_entry_t entries[SUB_TILE_COUNT];
 	int n = 0;
 
 #define HOME_TILE(label, icon, action) entries[n++] = (grid_entry_t){(label), (icon), NULL, (action)}
@@ -2529,30 +2754,21 @@ static void rebuild_home(void) {
 		HOME_TILE("downloads", &icon_menu_wifi_transfer, act_downloads);
 	} else if (!wifi_is_connected()) {
 		HOME_TILE("wi_fi_settings", &icon_menu_wifi_settings, act_wifi);
-		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
-		HOME_TILE("downloads", &icon_download, act_downloads);
-	} else if (!subsonic_logged_in()) {
-		HOME_TILE("sign_in", &icon_menu_streaming, act_login);
-		HOME_TILE("downloaded_music", &icon_folder, act_downloaded);
-		HOME_TILE("downloads", &icon_download, act_downloads);
-	} else {
-		// The nine tiles of the system player's Music page, in its order and
-		// with its own captions and pictures, so the two pages are read as one
-		// thing. Then the ones a server has and a card does not.
-		HOME_TILE("music_all_tracks", &icon_menu_all, act_all_tracks);
-		HOME_TILE("albums", &icon_menu_album, act_albums);
-		HOME_TILE("artists", &icon_menu_artist, act_artists);
-		HOME_TILE("music_album_artists", &icon_menu_album_artist, act_album_artists);
-		HOME_TILE("music_genres", &icon_menu_genre, act_genres);
-		HOME_TILE("music_year", &icon_menu_year, act_years);
-		HOME_TILE("favourites", &icon_menu_favourites, act_favourites);
-		HOME_TILE("music_most_played", &icon_menu_most_played, act_most_played);
-		HOME_TILE("playlists", &icon_menu_playlist, act_playlists);
-
-		HOME_TILE("recently_added", &icon_menu_music, act_newest);
-		HOME_TILE("random_songs", &icon_menu_explorer, act_random);
 		HOME_TILE("downloaded_music", &icon_menu_file_explorer, act_downloaded);
 		HOME_TILE("downloads", &icon_menu_wifi_transfer, act_downloads);
+	} else if (!subsonic_logged_in()) {
+		HOME_TILE("sign_in", &icon_menu_streaming, act_login);
+		HOME_TILE("downloaded_music", &icon_menu_file_explorer, act_downloaded);
+		HOME_TILE("downloads", &icon_menu_wifi_transfer, act_downloads);
+	} else {
+		// The nine tiles of the system player's Music page and the ones a
+		// server has and a card does not, in whatever order the reader has
+		// put them and with whatever they have left out.
+		tiles_load();
+		for (int i = 0; i < tiles_in_use_n; i++) {
+			const sub_tile_t *t = &SUB_TILES[tiles_in_use[i]];
+			HOME_TILE(t->label, t->icon, t->action);
+		}
 	}
 #undef HOME_TILE
 
