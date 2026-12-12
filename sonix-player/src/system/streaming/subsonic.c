@@ -543,6 +543,9 @@ static void album_reader(const json_doc_t *doc, int obj, void *out, int index) {
 static void playlist_reader(const json_doc_t *doc, int obj, void *out, int index) {
 	read_playlist(doc, obj, &((subsonic_playlist_t *)out)[index]);
 }
+static void artist_reader(const json_doc_t *doc, int obj, void *out, int index) {
+	read_artist(doc, obj, &((subsonic_artist_t *)out)[index]);
+}
 
 // Reads up to `max` entries of `array`, skipping the first `offset`. Used for
 // the endpoints that have no paging of their own, so the slice the GUI asks
@@ -770,6 +773,175 @@ int subsonic_search_songs(const char *query, int offset, subsonic_song_t *out, i
 
 	api_done(body, &doc);
 	return count;
+}
+
+int subsonic_get_albums(int offset, subsonic_album_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char params[96];
+	snprintf(params, sizeof(params), "type=alphabeticalByName&size=%d&offset=%d", max, offset < 0 ? 0 : offset);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getAlbumList2.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int albums = json_path(&doc, response(&doc), "albumList2.album");
+	int count = read_slice(&doc, albums, album_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_get_starred_songs(int offset, subsonic_song_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getStarred2.view", NULL, &body, &doc)) {
+		return -1;
+	}
+
+	int songs = json_path(&doc, response(&doc), "starred2.song");
+	int count = read_slice(&doc, songs, song_reader, out, max, offset);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_get_starred_albums(int offset, subsonic_album_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getStarred2.view", NULL, &body, &doc)) {
+		return -1;
+	}
+
+	int albums = json_path(&doc, response(&doc), "starred2.album");
+	int count = read_slice(&doc, albums, album_reader, out, max, offset);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_get_starred_artists(int offset, subsonic_artist_t *out, int max) {
+	if (max <= 0) {
+		return 0;
+	}
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("getStarred2.view", NULL, &body, &doc)) {
+		return -1;
+	}
+
+	int artists = json_path(&doc, response(&doc), "starred2.artist");
+	int count = read_slice(&doc, artists, artist_reader, out, max, offset);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_search_albums(const char *query, int offset, subsonic_album_t *out, int max) {
+	if (!query || !*query || max <= 0) {
+		return 0;
+	}
+
+	char encoded[512];
+	http_url_encode(query, encoded, sizeof(encoded));
+
+	char params[640];
+	snprintf(params, sizeof(params), "query=%s&albumCount=%d&albumOffset=%d&songCount=0&artistCount=0", encoded, max,
+			 offset < 0 ? 0 : offset);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("search3.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int albums = json_path(&doc, response(&doc), "searchResult3.album");
+	int count = read_slice(&doc, albums, album_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+int subsonic_search_artists(const char *query, int offset, subsonic_artist_t *out, int max) {
+	if (!query || !*query || max <= 0) {
+		return 0;
+	}
+
+	char encoded[512];
+	http_url_encode(query, encoded, sizeof(encoded));
+
+	char params[640];
+	snprintf(params, sizeof(params), "query=%s&artistCount=%d&artistOffset=%d&songCount=0&albumCount=0", encoded, max,
+			 offset < 0 ? 0 : offset);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("search3.view", params, &body, &doc)) {
+		return -1;
+	}
+
+	int artists = json_path(&doc, response(&doc), "searchResult3.artist");
+	int count = read_slice(&doc, artists, artist_reader, out, max, 0);
+
+	api_done(body, &doc);
+	return count;
+}
+
+bool subsonic_set_star(subsonic_star_kind_t kind, const char *id, bool starred) {
+	if (!id || !*id) {
+		set_error("%s", tr("This item has no identifier."));
+		return false;
+	}
+
+	char encoded[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(id, encoded, sizeof(encoded));
+
+	const char *key = kind == SUBSONIC_STAR_ALBUM ? "albumId" : (kind == SUBSONIC_STAR_ARTIST ? "artistId" : "id");
+	char params[SUBSONIC_ID_MAX * 3 + 32];
+	snprintf(params, sizeof(params), "%s=%s", key, encoded);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call(starred ? "star.view" : "unstar.view", params, &body, &doc)) {
+		return false;
+	}
+	api_done(body, &doc);
+	return true;
+}
+
+bool subsonic_scrobble(const char *song_id, bool submission) {
+	if (!song_id || !*song_id) {
+		set_error("%s", tr("This track has no identifier."));
+		return false;
+	}
+
+	char encoded[SUBSONIC_ID_MAX * 3 + 1];
+	http_url_encode(song_id, encoded, sizeof(encoded));
+
+	char params[SUBSONIC_ID_MAX * 3 + 64];
+	snprintf(params, sizeof(params), "id=%s&submission=%s&time=%lld", encoded, submission ? "true" : "false",
+			 (long long)time(NULL) * 1000);
+
+	char *body = NULL;
+	json_doc_t doc;
+	if (!api_call("scrobble.view", params, &body, &doc)) {
+		return false;
+	}
+	api_done(body, &doc);
+	return true;
 }
 
 // ---------------------------------------------------------------------------

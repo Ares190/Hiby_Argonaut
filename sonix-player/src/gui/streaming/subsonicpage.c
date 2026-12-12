@@ -47,6 +47,7 @@
 static lv_obj_t *login_screen;
 static lv_obj_t *list_screen;
 static lv_obj_t *settings_screen;
+static lv_obj_t *search_screen;
 
 lv_obj_t *subsonic_screen;
 
@@ -60,7 +61,16 @@ typedef enum {
 	JOB_PLAYLISTS,
 	JOB_PLAYLIST_TRACKS,
 	JOB_RANDOM,
+	JOB_ALBUMS,
+	JOB_FAV_SONGS,
+	JOB_FAV_ALBUMS,
+	JOB_FAV_ARTISTS,
+	JOB_SEARCH_SONGS,
+	JOB_SEARCH_ALBUMS,
+	JOB_SEARCH_ARTISTS,
 	JOB_PLAY,
+	JOB_ENQUEUE,
+	JOB_STAR,
 } job_kind_t;
 
 typedef struct {
@@ -68,9 +78,11 @@ typedef struct {
 	char url[SUBSONIC_SERVER_MAX];
 	char text[SUBSONIC_TEXT_MAX];	// user name, or the title of the list
 	char text2[SUBSONIC_USER_MAX]; // password
-	char id_text[SUBSONIC_ID_MAX]; // album, artist or playlist identifier
+	char id_text[SUBSONIC_ID_MAX]; // album, artist, playlist or song identifier
 	int index;
 	int offset;
+	int star_kind; // subsonic_star_kind_t for JOB_STAR
+	bool flag;	   // star on/off, or any other two-state job
 } job_t;
 
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -88,6 +100,8 @@ static subsonic_playlist_t result_playlists[SUBSONIC_MAX_HELD];
 static int result_count;
 static int result_from;
 static job_kind_t result_kind;
+static job_kind_t done_kind; // what the GUI callback is about
+static bool done_star_removed;
 static char result_error[256];
 static char result_title[SUBSONIC_TEXT_MAX];
 
@@ -95,6 +109,11 @@ static job_kind_t list_kind;
 
 static bool page_more;
 static bool page_loading;
+
+// The list on screen, and the ones before it. Needed by the row menu, which
+// can remove a favourite and has to reload the list afterwards.
+static job_t current_list_job;
+static bool have_current_list;
 
 static void submit(const job_t *job) {
 	pthread_mutex_lock(&job_lock);
@@ -363,12 +382,38 @@ static void list_unloaded_cb(lv_event_t *e) {
 }
 
 static bool song_list_kind(job_kind_t kind) {
-	return kind == JOB_ALBUM_TRACKS || kind == JOB_PLAYLIST_TRACKS || kind == JOB_RANDOM;
+	return kind == JOB_ALBUM_TRACKS || kind == JOB_PLAYLIST_TRACKS || kind == JOB_RANDOM ||
+		   kind == JOB_FAV_SONGS || kind == JOB_SEARCH_SONGS;
 }
 
-// The song the download menu was opened on. The menu is modal, so one is
-// enough; it is copied, not pointed at, so a list reload cannot change it.
+static bool album_list_kind(job_kind_t kind) {
+	return kind == JOB_ARTIST_ALBUMS || kind == JOB_NEWEST || kind == JOB_ALBUMS ||
+		   kind == JOB_FAV_ALBUMS || kind == JOB_SEARCH_ALBUMS;
+}
+
+static bool artist_list_kind(job_kind_t kind) {
+	return kind == JOB_ARTISTS || kind == JOB_FAV_ARTISTS || kind == JOB_SEARCH_ARTISTS;
+}
+
+static bool favourite_list_kind(job_kind_t kind) {
+	return kind == JOB_FAV_SONGS || kind == JOB_FAV_ALBUMS || kind == JOB_FAV_ARTISTS;
+}
+
+// The row the menu was opened on. The menu is modal, so one is enough; the
+// identifiers are copied, not pointed at, so a list reload cannot change them.
 static subsonic_song_t menu_song;
+static int menu_index = -1;
+static job_kind_t menu_list_kind;
+static bool menu_star_value;
+
+static void reload_current_list(void) {
+	if (!have_current_list) {
+		return;
+	}
+	job_t job = current_list_job;
+	job.offset = 0;
+	run(&job, "loading");
+}
 
 static void do_download_song(void *user) {
 	(void)user;
@@ -386,6 +431,64 @@ static void do_download_song(void *user) {
 	toast_success("download_started");
 }
 
+static void do_play_now(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count || !song_list_kind(list_kind)) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_PLAY;
+	job.index = menu_index;
+	run(&job, NULL);
+}
+
+static void do_enqueue(void *user) {
+	(void)user;
+	if (menu_index < 0 || menu_index >= result_count || !song_list_kind(list_kind)) {
+		return;
+	}
+	job_t job = {0};
+	job.kind = JOB_ENQUEUE;
+	job.index = menu_index;
+	run(&job, "downloading");
+}
+
+static void do_star(void *user) {
+	(void)user;
+	job_t job = {0};
+	job.kind = JOB_STAR;
+	job.flag = menu_star_value;
+
+	switch (menu_list_kind) {
+	case JOB_FAV_SONGS:
+	case JOB_ALBUM_TRACKS:
+	case JOB_PLAYLIST_TRACKS:
+	case JOB_RANDOM:
+	case JOB_SEARCH_SONGS:
+		job.star_kind = SUBSONIC_STAR_SONG;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", menu_song.id);
+		break;
+	case JOB_FAV_ALBUMS:
+	case JOB_ARTIST_ALBUMS:
+	case JOB_NEWEST:
+	case JOB_ALBUMS:
+	case JOB_SEARCH_ALBUMS:
+		job.star_kind = SUBSONIC_STAR_ALBUM;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", result_albums[menu_index].id);
+		break;
+	case JOB_FAV_ARTISTS:
+	case JOB_ARTISTS:
+	case JOB_SEARCH_ARTISTS:
+		job.star_kind = SUBSONIC_STAR_ARTIST;
+		snprintf(job.id_text, sizeof(job.id_text), "%s", result_artists[menu_index].id);
+		break;
+	default:
+		return;
+	}
+
+	run(&job, "loading");
+}
+
 static void row_menu_cb(lv_event_t *e) {
 	lv_event_stop_bubbling(e);
 	if (switcher_back_drag_active() || player_sheet_drag_active()) {
@@ -395,12 +498,47 @@ static void row_menu_cb(lv_event_t *e) {
 	if (index < 0 || index >= result_count) {
 		return;
 	}
-	menu_song = result_songs[index];
+	menu_index = index;
+	menu_list_kind = list_kind;
 
-	popover_item_t item = {0};
-	item.label = "download";
-	item.action = do_download_song;
-	popover_show(lv_event_get_current_target(e), &item, 1);
+	popover_item_t items[4];
+	memset(items, 0, sizeof(items));
+	int count = 0;
+
+	if (song_list_kind(list_kind)) {
+		menu_song = result_songs[index];
+
+		items[count].label = "play_now";
+		items[count].action = do_play_now;
+		count++;
+
+		items[count].label = "add_to_queue";
+		items[count].action = do_enqueue;
+		count++;
+
+		menu_star_value = !favourite_list_kind(list_kind);
+		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
+		items[count].action = do_star;
+		count++;
+
+		items[count].label = "download";
+		items[count].action = do_download_song;
+		count++;
+	} else if (album_list_kind(list_kind)) {
+		menu_star_value = !favourite_list_kind(list_kind);
+		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
+		items[count].action = do_star;
+		count++;
+	} else if (artist_list_kind(list_kind)) {
+		menu_star_value = !favourite_list_kind(list_kind);
+		items[count].label = menu_star_value ? "medialist_add_to_favourites" : "remove_from_favourites";
+		items[count].action = do_star;
+		count++;
+	} else {
+		return;
+	}
+
+	popover_show(lv_event_get_current_target(e), items, count);
 }
 
 static lv_obj_t *make_row(const char *name, const char *detail, const char *cover_url, int index) {
@@ -462,9 +600,9 @@ static lv_obj_t *make_row(const char *name, const char *detail, const char *cove
 		lv_obj_set_style_text_font(sub, &font_ui_18, 0);
 	}
 
-	// Songs can be kept on the card; the other lists are only ways of reaching
-	// songs, and their rows already do their one job when tapped.
-	if (song_list_kind(result_kind)) {
+	// Songs can be kept on the card, queued or starred; albums and artists can
+	// be starred. A menu on every row that has something to offer.
+	if (song_list_kind(result_kind) || album_list_kind(result_kind) || artist_list_kind(result_kind)) {
 		lv_obj_t *menu_btn = lv_btn_create(row);
 		lv_obj_set_size(menu_btn, 44, 44);
 		lv_obj_set_style_bg_opa(menu_btn, LV_OPA_TRANSP, 0);
@@ -496,7 +634,9 @@ static void fill_list(int from) {
 		switch (result_kind) {
 		case JOB_ALBUM_TRACKS:
 		case JOB_PLAYLIST_TRACKS:
-		case JOB_RANDOM: {
+		case JOB_RANDOM:
+		case JOB_FAV_SONGS:
+		case JOB_SEARCH_SONGS: {
 			const subsonic_song_t *t = &result_songs[i];
 			char length[16];
 			duration_text(t->duration, length, sizeof(length));
@@ -509,7 +649,10 @@ static void fill_list(int from) {
 			break;
 		}
 		case JOB_ARTIST_ALBUMS:
-		case JOB_NEWEST: {
+		case JOB_NEWEST:
+		case JOB_ALBUMS:
+		case JOB_FAV_ALBUMS:
+		case JOB_SEARCH_ALBUMS: {
 			const subsonic_album_t *a = &result_albums[i];
 			if (a->year > 0) {
 				snprintf(detail, sizeof(detail), "%s \xC2\xB7 %d", a->artist, a->year);
@@ -523,7 +666,9 @@ static void fill_list(int from) {
 			make_row(a->title, detail, cover, i);
 			break;
 		}
-		case JOB_ARTISTS: {
+		case JOB_ARTISTS:
+		case JOB_FAV_ARTISTS:
+		case JOB_SEARCH_ARTISTS: {
 			const subsonic_artist_t *a = &result_artists[i];
 			char count[48];
 			snprintf(count, sizeof(count), tr("%d albums"), a->album_count);
@@ -571,7 +716,7 @@ static void job_done_cb(void *user) {
 		return;
 	}
 
-	switch (result_kind) {
+	switch (done_kind) {
 	case JOB_LOGIN:
 		rebuild_home();
 		switch_screen(subsonic_screen);
@@ -579,6 +724,14 @@ static void job_done_cb(void *user) {
 		break;
 
 	case JOB_PLAY:
+	case JOB_ENQUEUE:
+		break;
+
+	case JOB_STAR:
+		toast_success(done_star_removed ? "favourite_removed" : "added_to_favourites");
+		if (done_star_removed && have_current_list && favourite_list_kind(current_list_job.kind)) {
+			reload_current_list();
+		}
 		break;
 
 	default:
@@ -678,6 +831,42 @@ static bool prepare_song(const subsonic_song_t *song, char *out, size_t size) {
 		return false;
 	}
 	return subsoniccache_start(key, song->suffix, url, song->duration, out, size);
+}
+
+// Adding to the queue needs the file in the cache first, but the queue itself
+// belongs to the GUI thread. The worker downloads and sidecars, then hands the
+// path over; the actual playlist_enqueue() runs there.
+static void enqueue_ready_async(void *user) {
+	char *path = user;
+	bool ok = playlist_enqueue(path);
+	free(path);
+	if (ok) {
+		toast_success("added_to_queue");
+	} else {
+		gui_notify_popup(tr("out_of_memory"));
+	}
+}
+
+// Worker thread only.
+static void enqueue_track(int index) {
+	if (index < 0 || index >= result_count) {
+		return;
+	}
+	const subsonic_song_t *song = &result_songs[index];
+	char path[512];
+	if (!prepare_song(song, path, sizeof(path))) {
+		const char *why = subsoniccache_last_error();
+		snprintf(result_error, sizeof(result_error), "%s", why && why[0] ? why : tr("download_failed"));
+		return;
+	}
+	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
+								 song->album_id, song->track, NULL);
+	char *copy = strdup(path);
+	if (!copy) {
+		snprintf(result_error, sizeof(result_error), "%s", tr("out_of_memory"));
+		return;
+	}
+	gui_post(enqueue_ready_async, copy);
 }
 
 // ---------------------------------------------------------------------------
@@ -939,10 +1128,26 @@ static void do_play(int index) {
 // ---------------------------------------------------------------------------
 
 static bool job_pages(job_kind_t kind) {
-	return kind != JOB_PLAYLISTS && kind != JOB_RANDOM;
+	switch (kind) {
+	case JOB_ARTISTS:
+	case JOB_ARTIST_ALBUMS:
+	case JOB_ALBUM_TRACKS:
+	case JOB_NEWEST:
+	case JOB_PLAYLIST_TRACKS:
+	case JOB_ALBUMS:
+	case JOB_FAV_SONGS:
+	case JOB_FAV_ALBUMS:
+	case JOB_FAV_ARTISTS:
+	case JOB_SEARCH_SONGS:
+	case JOB_SEARCH_ALBUMS:
+	case JOB_SEARCH_ARTISTS:
+		return true;
+	default:
+		return false;
+	}
 }
 
-static bool job_is_list(job_kind_t kind) { return kind != JOB_PLAY && kind != JOB_LOGIN && kind != JOB_NONE; }
+static bool job_is_list(job_kind_t kind) { return job_pages(kind) || kind == JOB_PLAYLISTS || kind == JOB_RANDOM; }
 
 static void *worker_main(void *arg) {
 	(void)arg;
@@ -1006,8 +1211,53 @@ static void *worker_main(void *arg) {
 			snprintf(result_title, sizeof(result_title), "%s", tr("random_songs"));
 			break;
 
+		case JOB_ALBUMS:
+			n = subsonic_get_albums(off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("albums"));
+			break;
+
+		case JOB_FAV_SONGS:
+			n = subsonic_get_starred_songs(off, result_songs + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_tracks"));
+			break;
+
+		case JOB_FAV_ALBUMS:
+			n = subsonic_get_starred_albums(off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_albums"));
+			break;
+
+		case JOB_FAV_ARTISTS:
+			n = subsonic_get_starred_artists(off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%s", tr("favourite_artists"));
+			break;
+
+		case JOB_SEARCH_SONGS:
+			n = subsonic_search_songs(job.text, off, result_songs + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_SEARCH_ALBUMS:
+			n = subsonic_search_albums(job.text, off, result_albums + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
+		case JOB_SEARCH_ARTISTS:
+			n = subsonic_search_artists(job.text, off, result_artists + off, want);
+			snprintf(result_title, sizeof(result_title), "%.150s", job.text);
+			break;
+
 		case JOB_PLAY:
 			do_play(job.index);
+			break;
+
+		case JOB_ENQUEUE:
+			enqueue_track(job.index);
+			break;
+
+		case JOB_STAR:
+			if (!subsonic_set_star((subsonic_star_kind_t)job.star_kind, job.id_text, job.flag)) {
+				snprintf(result_error, sizeof(result_error), "%s", subsonic_last_error());
+			}
 			break;
 
 		default:
@@ -1024,12 +1274,14 @@ static void *worker_main(void *arg) {
 			continue;
 		}
 
-		if (job.kind != JOB_PLAY) {
+		if (job_is_list(job.kind)) {
 			result_kind = job.kind;
 			result_from = off;
 			result_count = off + n;
 		}
 
+		done_kind = job.kind;
+		done_star_removed = job.kind == JOB_STAR && !job.flag;
 		gui_post(job_done_cb, NULL);
 	}
 	return NULL;
@@ -1053,8 +1305,6 @@ static void start_worker(void) {
 #define LIST_HISTORY_DEPTH 8
 static job_t list_history[LIST_HISTORY_DEPTH];
 static int list_history_len;
-static job_t current_list_job;
-static bool have_current_list;
 
 static bool list_back_has_step(void) { return list_history_len > 0; }
 
@@ -1135,6 +1385,8 @@ static void row_clicked_cb(lv_event_t *e) {
 
 	switch (list_kind) {
 	case JOB_ARTISTS:
+	case JOB_FAV_ARTISTS:
+	case JOB_SEARCH_ARTISTS:
 		job.kind = JOB_ARTIST_ALBUMS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_artists[index].id);
 		snprintf(job.text, sizeof(job.text), "%s", result_artists[index].name);
@@ -1143,6 +1395,9 @@ static void row_clicked_cb(lv_event_t *e) {
 
 	case JOB_ARTIST_ALBUMS:
 	case JOB_NEWEST:
+	case JOB_ALBUMS:
+	case JOB_FAV_ALBUMS:
+	case JOB_SEARCH_ALBUMS:
 		job.kind = JOB_ALBUM_TRACKS;
 		snprintf(job.id_text, sizeof(job.id_text), "%s", result_albums[index].id);
 		snprintf(job.text, sizeof(job.text), "%s", result_albums[index].title);
@@ -1159,6 +1414,8 @@ static void row_clicked_cb(lv_event_t *e) {
 	case JOB_ALBUM_TRACKS:
 	case JOB_PLAYLIST_TRACKS:
 	case JOB_RANDOM:
+	case JOB_FAV_SONGS:
+	case JOB_SEARCH_SONGS:
 		job.kind = JOB_PLAY;
 		job.index = index;
 		run(&job, NULL);
@@ -1283,6 +1540,138 @@ static void build_login_page(gui_config_t *cfg) {
 	login_keyboard = keyboard_create(login_screen, cfg->screen_width, 316, server_field, NULL, "ok", login_accept_cb,
 									 NULL);
 	switcher_attach_back_gesture(login_screen);
+}
+
+// ---------------------------------------------------------------------------
+// search
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *search_field;
+static lv_obj_t *search_clear_btn;
+static keyboard_t *search_keyboard;
+static int search_kind_index; // 0 songs, 1 albums, 2 artists
+static lv_obj_t *search_pills[3];
+
+static void paint_search_pills(void) {
+	for (int i = 0; i < 3; i++) {
+		bool on = i == search_kind_index;
+		lv_obj_set_style_bg_color(search_pills[i], on ? theme()->accent : theme()->surface_pressed, 0);
+		lv_obj_set_style_text_color(lv_obj_get_child(search_pills[i], 0), on ? lv_color_white() : theme()->text_primary,
+									0);
+	}
+}
+
+static void search_pill_cb(lv_event_t *e) {
+	search_kind_index = (int)(intptr_t)lv_event_get_user_data(e);
+	paint_search_pills();
+}
+
+static void refresh_search_clear(void) {
+	if (!search_clear_btn) {
+		return;
+	}
+	const char *text = lv_textarea_get_text(search_field);
+	lv_obj_set_hidden(search_clear_btn, !(text && text[0]));
+}
+
+static void search_field_changed_cb(lv_event_t *e) {
+	(void)e;
+	refresh_search_clear();
+}
+
+static void search_clear_cb(lv_event_t *e) {
+	(void)e;
+	lv_textarea_set_text(search_field, "");
+	keyboard_reset(search_keyboard);
+	lv_obj_add_state(search_field, LV_STATE_FOCUSED);
+	lv_obj_send_event(search_field, LV_EVENT_FOCUSED, NULL);
+	refresh_search_clear();
+}
+
+static void search_accept_cb(lv_event_t *e) {
+	(void)e;
+	const char *text = lv_textarea_get_text(search_field);
+	if (!text || !*text) {
+		return;
+	}
+
+	job_t job = {0};
+	job.kind = search_kind_index == 1 ? JOB_SEARCH_ALBUMS
+									  : (search_kind_index == 2 ? JOB_SEARCH_ARTISTS : JOB_SEARCH_SONGS);
+	snprintf(job.text, sizeof(job.text), "%s", text);
+	run(&job, "searching");
+}
+
+static void open_search_cb(lv_event_t *e) {
+	(void)e;
+	lv_textarea_set_text(search_field, "");
+	keyboard_reset(search_keyboard);
+	lv_obj_add_state(search_field, LV_STATE_FOCUSED);
+	lv_obj_send_event(search_field, LV_EVENT_FOCUSED, NULL);
+	refresh_search_clear();
+	switch_screen(search_screen);
+}
+
+static void build_search_page(gui_config_t *cfg) {
+	search_screen = lv_obj_create(NULL);
+	lv_obj_add_style(search_screen, &theme_style_screen, 0);
+
+	settingsrow_title(search_screen, cfg, "search_subsonic");
+	int top = settingsrow_content_top(cfg);
+
+	search_field = lv_textarea_create(search_screen);
+	lv_textarea_set_one_line(search_field, true);
+	lv_textarea_set_placeholder_text(search_field, tr("artist_album_or_track"));
+	lv_obj_set_size(search_field, cfg->screen_width - 2 * cfg->padding, 62);
+	lv_obj_set_scrollbar_mode(search_field, LV_SCROLLBAR_MODE_OFF);
+	lv_obj_align(search_field, LV_ALIGN_TOP_LEFT, cfg->padding, top);
+	lv_obj_add_style(search_field, &theme_style_card, 0);
+	theme_card_shape(search_field, 12);
+	lv_obj_set_style_shadow_width(search_field, 0, 0);
+	lv_obj_set_style_pad_all(search_field, 14, 0);
+	lv_obj_set_style_pad_right(search_field, 60, 0);
+	lv_obj_set_style_text_font(search_field, &font_ui_24, 0);
+	keyboard_style_caret(search_field);
+	lv_obj_add_event_cb(search_field, search_field_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+	search_clear_btn = lv_btn_create(search_screen);
+	lv_obj_set_size(search_clear_btn, 56, 56);
+	lv_obj_align(search_clear_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - 4, top + (62 - 56) / 2);
+	lv_obj_set_style_bg_opa(search_clear_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(search_clear_btn, 0, 0);
+	lv_obj_set_style_border_width(search_clear_btn, 0, 0);
+	lv_obj_set_style_pad_all(search_clear_btn, 0, 0);
+	lv_obj_set_hidden(search_clear_btn, true);
+	lv_obj_add_event_cb(search_clear_btn, search_clear_cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *clear_icon = lv_image_create(search_clear_btn);
+	lv_image_set_src(clear_icon, &icon_clear);
+	lv_obj_add_style(clear_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_opa(clear_icon, LV_OPA_70, 0);
+	lv_obj_center(clear_icon);
+
+	static const char *const KINDS[] = {"songs", "albums", "artists"};
+	for (int i = 0; i < 3; i++) {
+		lv_obj_t *pill = lv_btn_create(search_screen);
+		lv_obj_set_size(pill, 140, 52);
+		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_shadow_width(pill, 0, 0);
+		lv_obj_set_style_border_width(pill, 0, 0);
+		lv_obj_align(pill, LV_ALIGN_TOP_LEFT, cfg->padding + i * 150, top + 78);
+		lv_obj_add_event_cb(pill, search_pill_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+
+		lv_obj_t *label = lv_label_create(pill);
+		lv_label_set_text(label, tr(KINDS[i]));
+		lv_obj_set_style_text_font(label, &font_ui_20, 0);
+		lv_obj_center(label);
+		search_pills[i] = pill;
+	}
+	paint_search_pills();
+
+	search_keyboard = keyboard_create(search_screen, cfg->screen_width, 316, search_field, NULL, "ok",
+									  search_accept_cb, NULL);
+	switcher_attach_back_gesture(search_screen);
+	theme_register_refresh(paint_search_pills);
 }
 
 static void open_login_cb(lv_event_t *e) {
@@ -1418,6 +1807,11 @@ static void rebuild_home(void) {
 		return;
 	}
 
+	settingsrow_add(home_container, "search", NULL, open_search_cb, NULL);
+	settingsrow_add(home_container, "favourite_tracks", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_SONGS);
+	settingsrow_add(home_container, "favourite_albums", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_ALBUMS);
+	settingsrow_add(home_container, "favourite_artists", NULL, simple_job_cb, (void *)(intptr_t)JOB_FAV_ARTISTS);
+	settingsrow_add(home_container, "albums", NULL, simple_job_cb, (void *)(intptr_t)JOB_ALBUMS);
 	settingsrow_add(home_container, "artists", NULL, simple_job_cb, (void *)(intptr_t)JOB_ARTISTS);
 	settingsrow_add(home_container, "recently_added", NULL, simple_job_cb, (void *)(intptr_t)JOB_NEWEST);
 	settingsrow_add(home_container, "playlists", NULL, simple_job_cb, (void *)(intptr_t)JOB_PLAYLISTS);
@@ -1497,6 +1891,7 @@ void subsonicpage_init(gui_config_t *cfg) {
 	build_list_page(cfg);
 	build_settings_page(cfg);
 	build_login_page(cfg);
+	build_search_page(cfg);
 	build_busy_layer();
 
 	subsoniccache_set_slow_start_cb(on_slow_start);

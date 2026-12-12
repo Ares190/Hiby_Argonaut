@@ -142,7 +142,32 @@ int subsonic_get_playlist_songs(const char *playlist_id, subsonic_song_t *out, i
 
 int subsonic_get_random_songs(subsonic_song_t *out, int max);
 
+// The server's album list, alphabetical by name.
+int subsonic_get_albums(int offset, subsonic_album_t *out, int max);
+
+// The account's favourites ("starred" in the protocol). The API has no paging
+// for these, so the whole list is read and sliced, as with getArtists.
+int subsonic_get_starred_songs(int offset, subsonic_song_t *out, int max);
+int subsonic_get_starred_albums(int offset, subsonic_album_t *out, int max);
+int subsonic_get_starred_artists(int offset, subsonic_artist_t *out, int max);
+
 int subsonic_search_songs(const char *query, int offset, subsonic_song_t *out, int max);
+int subsonic_search_albums(const char *query, int offset, subsonic_album_t *out, int max);
+int subsonic_search_artists(const char *query, int offset, subsonic_artist_t *out, int max);
+
+// Marks an item as a favourite, or takes the mark away. Idempotent: marking an
+// item that is already marked is not an error. Blocks.
+typedef enum {
+	SUBSONIC_STAR_SONG = 0,
+	SUBSONIC_STAR_ALBUM,
+	SUBSONIC_STAR_ARTIST,
+} subsonic_star_kind_t;
+
+bool subsonic_set_star(subsonic_star_kind_t kind, const char *id, bool starred);
+
+// Reports a play to the server ("scrobbling"). `submission` false announces
+// that the track has started, true that it has been played. Blocks.
+bool subsonic_scrobble(const char *song_id, bool submission);
 
 // ---------------------------------------------------------------------------
 // Addresses for the player and for images
