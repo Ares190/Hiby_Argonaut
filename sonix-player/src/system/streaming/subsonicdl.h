@@ -38,10 +38,26 @@ bool subsonicdl_path(const subsonic_song_t *song, char *out, size_t size);
 // Whether that file is already on the card.
 bool subsonicdl_exists(const subsonic_song_t *song);
 
-// Starts downloading `song`. False, starting nothing, when a download is
-// already running, there is no card, the folder cannot be made, or the track is
-// already there.
+// Adds one track to the download queue. False when there is no card or the
+// track is already there. A download already running is not a reason to
+// refuse: the track waits behind it.
 bool subsonicdl_start(const subsonic_song_t *song);
+
+// Adds a batch (an album, a playlist, a search result) to the queue. Tracks
+// already on the card are skipped. Returns how many were actually queued.
+int subsonicdl_enqueue(const subsonic_song_t *songs, int count);
+
+// How many tracks are waiting or downloading, and how the current run has
+// gone so far. All safe to call from the GUI thread.
+int subsonicdl_pending(void);
+int subsonicdl_completed(void);
+int subsonicdl_failed(void);
+
+// The title of the track being written now, or "" when nothing is.
+bool subsonicdl_current_title(char *out, size_t size);
+
+// Cancels the current download and throws away everything still waiting.
+void subsonicdl_cancel_all(void);
 
 // True when `path` is inside the Music/Subsonic folder.
 bool subsonicdl_owns(const char *path);

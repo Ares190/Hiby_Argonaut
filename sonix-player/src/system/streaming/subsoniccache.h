@@ -90,13 +90,18 @@ const char *subsoniccache_dir(void);
 // Writes beside the track what the API knows and the file does not: title,
 // artist, album (in `<file>.tags`) and the cover (in `<stem>.jpg`).
 void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const char *title, const char *artist,
-								  const char *album, const char *album_id, int track_number, const char *cover_url);
+								  const char *album, const char *album_id, int track_number, const char *cover_url,
+								  const char *song_id);
 
 // The key read back from a cache path, 0 if the path is not from this cache.
 subsonic_key_t subsoniccache_key_from_path(const char *path);
 
 // The Subsonic album id the track belongs to, read back from the sidecar.
 bool subsoniccache_album_id(const char *path, char *out, size_t size);
+
+// The Subsonic song id, read back from the sidecar. Needed to report a play
+// to the server when the cached file is what is playing.
+bool subsoniccache_song_id(const char *path, char *out, size_t size);
 
 // Why the last subsoniccache_start() failed, per thread.
 const char *subsoniccache_last_error(void);

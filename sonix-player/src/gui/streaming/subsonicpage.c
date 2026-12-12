@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/library/browser.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
@@ -19,6 +20,7 @@
 #include "src/gui/shell/toast.h"
 #include "src/gui/streaming/qobuzart.h"
 #include "src/gui/wireless/wifisettings.h"
+#include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/decode/growfile.h"
@@ -48,6 +50,15 @@ static lv_obj_t *login_screen;
 static lv_obj_t *list_screen;
 static lv_obj_t *settings_screen;
 static lv_obj_t *search_screen;
+static lv_obj_t *downloads_screen;
+static lv_obj_t *downloads_title_label;
+static lv_obj_t *downloads_state_label;
+static lv_obj_t *downloads_count_label;
+static lv_obj_t *downloads_bar;
+
+// Offline mode keeps the home page to what is already on the card, so a player
+// with no network does not fill with rows that cannot open.
+static bool offline_mode;
 
 lv_obj_t *subsonic_screen;
 
@@ -431,6 +442,26 @@ static void do_download_song(void *user) {
 	toast_success("download_started");
 }
 
+static void do_download_all_done(void *user) {
+	(void)user;
+	int queued = subsonicdl_enqueue(result_songs, result_count);
+	if (queued > 0) {
+		toast_success("download_started");
+	} else {
+		toast_success("already_downloaded");
+	}
+}
+
+static void do_download_all(void *user) {
+	(void)user;
+	if (result_count <= 0 || !song_list_kind(list_kind)) {
+		return;
+	}
+	char message[160];
+	snprintf(message, sizeof(message), tr("download_all_note"), result_count);
+	confirm_show("download_all", message, "download", do_download_all_done, NULL);
+}
+
 static void do_play_now(void *user) {
 	(void)user;
 	if (menu_index < 0 || menu_index >= result_count || !song_list_kind(list_kind)) {
@@ -501,7 +532,7 @@ static void row_menu_cb(lv_event_t *e) {
 	menu_index = index;
 	menu_list_kind = list_kind;
 
-	popover_item_t items[4];
+	popover_item_t items[5];
 	memset(items, 0, sizeof(items));
 	int count = 0;
 
@@ -523,6 +554,10 @@ static void row_menu_cb(lv_event_t *e) {
 
 		items[count].label = "download";
 		items[count].action = do_download_song;
+		count++;
+
+		items[count].label = "download_all";
+		items[count].action = do_download_all;
 		count++;
 	} else if (album_list_kind(list_kind)) {
 		menu_star_value = !favourite_list_kind(list_kind);
@@ -860,7 +895,7 @@ static void enqueue_track(int index) {
 		return;
 	}
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, NULL);
+								 song->album_id, song->track, NULL, song->id);
 	char *copy = strdup(path);
 	if (!copy) {
 		snprintf(result_error, sizeof(result_error), "%s", tr("out_of_memory"));
@@ -1081,7 +1116,7 @@ static void do_play(int index) {
 	subsonic_cover_url(song->cover_id, 0, cover, sizeof(cover));
 
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, NULL);
+								 song->album_id, song->track, NULL, song->id);
 
 	static char paths[SUBSONIC_MAX_HELD][512];
 	static const char *path_ptr[SUBSONIC_MAX_HELD];
@@ -1111,13 +1146,13 @@ static void do_play(int index) {
 		}
 		const subsonic_song_t *t = &queued_songs[i];
 		subsoniccache_write_sidecars(subsoniccache_key(t->id), t->suffix, t->title, t->artist, t->album, t->album_id,
-									 t->track, NULL);
+									 t->track, NULL, t->id);
 	}
 
 	device_state_play_list(path_ptr, queued_count, start);
 
 	subsoniccache_write_sidecars(subsoniccache_key(song->id), song->suffix, song->title, song->artist, song->album,
-								 song->album_id, song->track, cover);
+								 song->album_id, song->track, cover, song->id);
 
 	gui_post(play_started_async, NULL);
 	prefetch_submit(start);
@@ -1746,6 +1781,119 @@ static void logout_cb(lv_event_t *e) {
 	confirm_show("sign_out", message, "leave", do_logout, NULL);
 }
 
+// ---------------------------------------------------------------------------
+// downloads
+// ---------------------------------------------------------------------------
+
+static void downloads_tick_cb(lv_timer_t *timer) {
+	(void)timer;
+	if (!downloads_screen || lv_screen_active() != downloads_screen) {
+		return;
+	}
+
+	long long done = 0, total = 0;
+	subsonicdl_state_t state = subsonicdl_state(&done, &total);
+	int pending = subsonicdl_pending();
+	int completed = subsonicdl_completed();
+	int failed = subsonicdl_failed();
+
+	char title[SUBSONIC_TEXT_MAX];
+	bool have_title = subsonicdl_current_title(title, sizeof(title));
+
+	if (state == SUBSONICDL_RUNNING && have_title) {
+		lv_label_set_text(downloads_title_label, title);
+		int percent = total > 0 ? (int)((done * 100) / total) : 0;
+		if (percent < 0) {
+			percent = 0;
+		}
+		if (percent > 100) {
+			percent = 100;
+		}
+		lv_bar_set_value(downloads_bar, percent, LV_ANIM_OFF);
+		char detail[64];
+		snprintf(detail, sizeof(detail), "%lld / %lld KB", done / 1024, total > 0 ? total / 1024 : 0);
+		lv_label_set_text(downloads_state_label, detail);
+	} else if (pending > 0) {
+		lv_label_set_text(downloads_title_label, tr("waiting"));
+		lv_bar_set_value(downloads_bar, 0, LV_ANIM_OFF);
+		lv_label_set_text(downloads_state_label, "");
+	} else {
+		lv_label_set_text(downloads_title_label, tr("no_downloads"));
+		lv_bar_set_value(downloads_bar, 0, LV_ANIM_OFF);
+		lv_label_set_text(downloads_state_label, tr("download_complete"));
+	}
+
+	char counts[128];
+	snprintf(counts, sizeof(counts), tr("download_status"), pending, completed, failed);
+	lv_label_set_text(downloads_count_label, counts);
+}
+
+static void cancel_all_cb(lv_event_t *e) {
+	(void)e;
+	subsonicdl_cancel_all();
+	toast_success("downloads_cancelled");
+	downloads_tick_cb(NULL);
+}
+
+static void open_downloads_cb(lv_event_t *e) {
+	(void)e;
+	switch_screen(downloads_screen);
+}
+
+static void open_downloaded_cb(lv_event_t *e) {
+	(void)e;
+	const char *folder = subsonicdl_root();
+	if (!folder[0]) {
+		gui_notify_popup(tr("download_no_card"));
+		return;
+	}
+	browser_open_dir_public(folder);
+	switch_screen(browser_screen);
+}
+
+static void build_downloads_page(gui_config_t *cfg) {
+	downloads_screen = lv_obj_create(NULL);
+	lv_obj_t *container = settingsrow_page(downloads_screen, cfg, "downloads");
+
+	downloads_title_label = lv_label_create(container);
+	lv_obj_set_width(downloads_title_label, lv_pct(100));
+	lv_label_set_long_mode(downloads_title_label, LV_LABEL_LONG_DOT);
+	lv_obj_add_style(downloads_title_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(downloads_title_label, &font_ui_22, 0);
+
+	downloads_bar = lv_bar_create(container);
+	lv_obj_set_size(downloads_bar, lv_pct(100), 14);
+	lv_bar_set_range(downloads_bar, 0, 100);
+	lv_obj_set_style_radius(downloads_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_radius(downloads_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(downloads_bar, theme()->surface_pressed, LV_PART_MAIN);
+	lv_obj_set_style_bg_color(downloads_bar, theme()->accent, LV_PART_INDICATOR);
+
+	downloads_state_label = lv_label_create(container);
+	lv_obj_set_width(downloads_state_label, lv_pct(100));
+	lv_obj_add_style(downloads_state_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(downloads_state_label, &font_ui_18, 0);
+
+	downloads_count_label = lv_label_create(container);
+	lv_obj_set_width(downloads_count_label, lv_pct(100));
+	lv_label_set_long_mode(downloads_count_label, LV_LABEL_LONG_WRAP);
+	lv_obj_add_style(downloads_count_label, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(downloads_count_label, &font_ui_18, 0);
+
+	settingsrow_action(container, "cancel_all", cancel_all_cb, NULL);
+	switcher_attach_back_gesture(downloads_screen);
+}
+
+static void offline_toggled_cb(lv_event_t *e) {
+	offline_mode = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	config_set_bool("subsonic", "offline", offline_mode);
+	rebuild_home();
+}
+
+static void scrobble_toggled_cb(lv_event_t *e) {
+	subsonic_set_scrobble_enabled(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void build_settings_page(gui_config_t *cfg) {
 	settings_screen = lv_obj_create(NULL);
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "subsonic");
@@ -1756,6 +1904,18 @@ static void build_settings_page(gui_config_t *cfg) {
 	lv_obj_add_style(account, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(account, &font_ui_20, 0);
 	lv_label_set_text(account, subsonic_user()[0] ? subsonic_user() : tr("not_signed_in"));
+
+	lv_obj_t *scrobble_switch = NULL;
+	settingsrow_toggle(container, "subsonic_scrobble", &scrobble_switch, scrobble_toggled_cb);
+	if (subsonic_scrobble_enabled()) {
+		lv_obj_add_state(scrobble_switch, LV_STATE_CHECKED);
+	}
+
+	lv_obj_t *offline_switch = NULL;
+	settingsrow_toggle(container, "offline_mode", &offline_switch, offline_toggled_cb);
+	if (offline_mode) {
+		lv_obj_add_state(offline_switch, LV_STATE_CHECKED);
+	}
 
 	settingsrow_action(container, "leave", logout_cb, NULL);
 	switcher_attach_back_gesture(settings_screen);
@@ -1785,6 +1945,13 @@ static bool wifi_is_connected(void) {
 static void rebuild_home(void) {
 	lv_obj_clean(home_container);
 
+	if (offline_mode) {
+		update_corner_buttons();
+		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
+		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
+		return;
+	}
+
 	if (!wifi_is_connected()) {
 		update_corner_buttons();
 		lv_obj_t *note = lv_label_create(home_container);
@@ -1798,12 +1965,16 @@ static void rebuild_home(void) {
 		lv_label_set_text(note, tr("enable_wi_fi_first"));
 		lv_obj_t *row = settingsrow_add(home_container, "wi_fi_settings", NULL, open_wifi_settings_cb, NULL);
 		lv_obj_set_style_margin_top(row, 16, 0);
+		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
+		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
 		return;
 	}
 
 	if (!subsonic_logged_in()) {
 		update_corner_buttons();
 		settingsrow_add(home_container, "sign_in", NULL, open_login_cb, NULL);
+		settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
+		settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
 		return;
 	}
 
@@ -1816,6 +1987,8 @@ static void rebuild_home(void) {
 	settingsrow_add(home_container, "recently_added", NULL, simple_job_cb, (void *)(intptr_t)JOB_NEWEST);
 	settingsrow_add(home_container, "playlists", NULL, simple_job_cb, (void *)(intptr_t)JOB_PLAYLISTS);
 	settingsrow_add(home_container, "random_songs", NULL, simple_job_cb, (void *)(intptr_t)JOB_RANDOM);
+	settingsrow_add(home_container, "downloaded_music", NULL, open_downloaded_cb, NULL);
+	settingsrow_add(home_container, "downloads", NULL, open_downloads_cb, NULL);
 
 	update_corner_buttons();
 }
@@ -1865,11 +2038,17 @@ static void build_list_page(gui_config_t *cfg) {
 }
 
 static void download_done_async(void *user) {
-	if ((intptr_t)user) {
-		toast_success("download_complete");
+	bool ok = (bool)(intptr_t)user;
+	if (ok) {
+		// One toast per batch, not per track: an album would otherwise bury
+		// the screen in "download complete" cards.
+		if (subsonicdl_pending() == 0) {
+			toast_success("download_complete");
+		}
 	} else {
 		gui_notify_popup("download_failed");
 	}
+	subsonicdl_acknowledge();
 }
 
 static void download_done(bool ok, const char *path) {
@@ -1892,6 +2071,7 @@ void subsonicpage_init(gui_config_t *cfg) {
 	build_settings_page(cfg);
 	build_login_page(cfg);
 	build_search_page(cfg);
+	build_downloads_page(cfg);
 	build_busy_layer();
 
 	subsoniccache_set_slow_start_cb(on_slow_start);
@@ -1899,6 +2079,7 @@ void subsonicpage_init(gui_config_t *cfg) {
 	device_state_add_prepare_cb(subsonic_prepare_track);
 
 	lv_timer_create(queue_watch_cb, 1000, NULL);
+	lv_timer_create(downloads_tick_cb, 500, NULL);
 	art_timer = lv_timer_create(art_poll_cb, 120, NULL);
 	lv_timer_pause(art_timer);
 	art_drop_timer = lv_timer_create(art_drop_cb, ART_DROP_DELAY_MS, NULL);
@@ -1906,6 +2087,7 @@ void subsonicpage_init(gui_config_t *cfg) {
 
 	qobuzart_set_root(storage_sd_root());
 	subsoniccache_set_root(storage_sd_root());
+	offline_mode = config_get_bool("subsonic", "offline", false);
 	rebuild_home();
 
 	lv_obj_add_event_cb(subsonic_screen, home_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);

@@ -169,6 +169,10 @@ bool subsonic_set_star(subsonic_star_kind_t kind, const char *id, bool starred);
 // that the track has started, true that it has been played. Blocks.
 bool subsonic_scrobble(const char *song_id, bool submission);
 
+// Whether plays are reported to the server. On by default.
+bool subsonic_scrobble_enabled(void);
+void subsonic_set_scrobble_enabled(bool on);
+
 // ---------------------------------------------------------------------------
 // Addresses for the player and for images
 // ---------------------------------------------------------------------------

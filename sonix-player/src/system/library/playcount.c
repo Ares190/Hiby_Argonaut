@@ -1,6 +1,8 @@
 #include "playcount.h"
 
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -14,6 +16,8 @@
 #include "src/system/playback/device_state.h"
 #include "src/system/streaming/podcastcache.h"
 #include "src/system/streaming/radio.h"
+#include "src/system/streaming/subsonic.h"
+#include "src/system/streaming/subsoniccache.h"
 
 #define TICK_MS 1000
 
@@ -42,6 +46,8 @@ static struct {
 	unsigned generation;
 	bool skip;
 	bool counted; // already added to the library's play count
+	bool subsonic_done; // play already reported to the Subsonic server
+	char subsonic_id[SUBSONIC_ID_MAX];
 	bool was_playing;
 	double listened;
 	double last_tick;
@@ -73,6 +79,39 @@ bool playcount_play_counts(double length, double listened) {
 	return listened >= enough;
 }
 
+// Reporting a play to the Subsonic server talks to the network, so it cannot
+// run on the GUI thread. One short-lived thread per report is plenty: there are
+// two per track, at most.
+typedef struct {
+	char id[SUBSONIC_ID_MAX];
+	bool submission;
+} scrobble_job_t;
+
+static void *scrobble_main(void *arg) {
+	scrobble_job_t *job = arg;
+	subsonic_scrobble(job->id, job->submission);
+	free(job);
+	return NULL;
+}
+
+static void scrobble_async(const char *id, bool submission) {
+	if (!id || !id[0]) {
+		return;
+	}
+	scrobble_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	snprintf(job->id, sizeof(job->id), "%s", id);
+	job->submission = submission;
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, scrobble_main, job) == 0) {
+		pthread_detach(thread);
+	} else {
+		free(job);
+	}
+}
+
 static void end_play(void) {
 	if (play.file[0]) {
 		play.file[0] = '\0';
@@ -94,7 +133,15 @@ static void start_play(const char *file, double position, bool skip, double t) {
 	long long now = (long long)time(NULL);
 	play.real_start = now >= CLOCK_VALID_AFTER ? now : 0;
 	play.duration = 0;
+	play.subsonic_done = false;
 	play.artist[0] = play.title[0] = play.album[0] = '\0';
+	play.subsonic_id[0] = '\0';
+	if (subsoniccache_owns(file)) {
+		subsoniccache_song_id(file, play.subsonic_id, sizeof(play.subsonic_id));
+	}
+	// Tell the server the track has started. It only goes through when a
+	// Subsonic account is signed in; otherwise it fails quietly.
+	scrobble_async(play.subsonic_id, false);
 }
 
 // The tags can come in after the file has started; they are taken once, when
@@ -153,6 +200,10 @@ static void tick_cb(lv_timer_t *timer) {
 		if (counts && !play.counted) {
 			play.counted = true;
 			library_note_play(play.file);
+			if (play.subsonic_id[0] && !play.subsonic_done) {
+				play.subsonic_done = true;
+				scrobble_async(play.subsonic_id, true);
+			}
 		}
 	}
 

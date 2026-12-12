@@ -505,6 +505,16 @@ bool subsoniccache_album_id(const char *path, char *out, size_t size) {
 	return read_tag(path, "album_id", out, size);
 }
 
+bool subsoniccache_song_id(const char *path, char *out, size_t size) {
+	if (!subsoniccache_owns(path)) {
+		if (out && size) {
+			out[0] = '\0';
+		}
+		return false;
+	}
+	return read_tag(path, "subsonic_id", out, size);
+}
+
 // The key from the local path: the file name starts with sixteen hex digits,
 // so it maps back without keeping state anywhere.
 subsonic_key_t subsoniccache_key_from_path(const char *path) {
@@ -861,7 +871,8 @@ bool subsoniccache_start(subsonic_key_t key, const char *suffix, const char *url
 }
 
 void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const char *title, const char *artist,
-								  const char *album, const char *album_id, int track_number, const char *cover_url) {
+								  const char *album, const char *album_id, int track_number, const char *cover_url,
+								  const char *song_id) {
 	if (!subsoniccache_ready()) {
 		return;
 	}
@@ -884,6 +895,7 @@ void subsoniccache_write_sidecars(subsonic_key_t key, const char *suffix, const 
 		fprintf(f, "album=%s\n", album ? album : "");
 		fprintf(f, "album_id=%s\n", album_id ? album_id : "");
 		fprintf(f, "track=%d\n", track_number);
+		fprintf(f, "subsonic_id=%s\n", song_id ? song_id : "");
 		fclose(f);
 		if (rename(tags_tmp, tags) != 0) {
 			remove(tags_tmp);

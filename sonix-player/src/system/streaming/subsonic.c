@@ -46,6 +46,10 @@ static void set_error(const char *fmt, ...) {
 
 static void clear_error(void) { last_error[0] = '\0'; }
 
+// Scrobbling can be turned off without signing out: some servers are shared,
+// and a listener may not want every play written into their history.
+static bool scrobble_on = true;
+
 // ---------------------------------------------------------------------------
 // session
 // ---------------------------------------------------------------------------
@@ -55,6 +59,7 @@ void subsonic_init(void) {
 	snprintf(username, sizeof(username), "%s", config_get("subsonic", "user", ""));
 	snprintf(salt, sizeof(salt), "%s", config_get("subsonic", "salt", ""));
 	snprintf(token, sizeof(token), "%s", config_get("subsonic", "token", ""));
+	scrobble_on = config_get_bool("subsonic", "scrobble", true);
 
 	// A token without its salt cannot be recomputed or sent, and a stale one
 	// only produces a confusing 40 from every request. Both go together.
@@ -165,6 +170,13 @@ void subsonic_normalise_url(const char *in, char *out, size_t size) {
 		snprintf(full, sizeof(full), "https://%s", start);
 	}
 	snprintf(out, size, "%s", full);
+}
+
+bool subsonic_scrobble_enabled(void) { return scrobble_on; }
+
+void subsonic_set_scrobble_enabled(bool on) {
+	scrobble_on = on;
+	config_set_bool("subsonic", "scrobble", on);
 }
 
 void subsonic_logout(void) {
@@ -923,6 +935,9 @@ bool subsonic_set_star(subsonic_star_kind_t kind, const char *id, bool starred) 
 }
 
 bool subsonic_scrobble(const char *song_id, bool submission) {
+	if (!scrobble_on) {
+		return true;
+	}
 	if (!song_id || !*song_id) {
 		set_error("%s", tr("This track has no identifier."));
 		return false;
