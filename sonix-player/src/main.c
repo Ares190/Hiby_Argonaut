@@ -2110,6 +2110,11 @@ int main(int argc, char **argv) {
 	// Artwork thumbnails are kept on the card, next to the music, so that
 	// browsing a library only ever decodes each cover once -- the same trick
 	// the stock player uses with its own .hiby/.../cache folder.
+	// The card is mounted by now, so the folder the reader keeps their own
+	// faces in is finally known: this is what makes them appear without a
+	// restart. The same call runs earlier, before the mount, and finds
+	// nothing -- which is the point of this one.
+	fonts_set_user_dir(gui_cfg.sd_root_path);
 	cover_set_cache_dir(gui_cfg.sd_root_path);
 
 	// The shapes of tracks, for the player's alternative layout. The worker

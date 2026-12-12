@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "lvgl/lvgl.h"
@@ -247,12 +248,41 @@ const char *fonts_user_face(void) { return user_file; }
 // a file to open.
 static char user_dir[512];
 
-void fonts_set_user_dir(const char *dir) { snprintf(user_dir, sizeof(user_dir), "%s", dir ? dir : ""); }
+void fonts_set_user_dir(const char *dir) {
+	snprintf(user_dir, sizeof(user_dir), "%s", dir ? dir : "");
+	// The card is mounted after the interface is already up, so the folder
+	// this sets is not known when the faces are first opened. A face the
+	// reader picked is therefore opened here, when the folder finally
+	// arrives, rather than needing a restart to appear.
+	const char *name = config_get("ui", "font", "");
+	if (!name || !name[0]) {
+		return;
+	}
+	char want[sizeof(user_file)];
+	if (strchr(name, '/')) {
+		snprintf(want, sizeof(want), "%s", name);
+	} else if (user_dir[0]) {
+		char folder[512];
+		fonts_user_folder(folder, sizeof(folder));
+		snprintf(want, sizeof(want), "%s/%s", folder, name);
+	} else {
+		return;
+	}
+	if (strcmp(want, user_file) != 0) {
+		fonts_set_user_face(want);
+	}
+}
 const char *fonts_user_dir(void) { return user_dir; }
 
-// The folder itself, for the page that lists what is in it.
+// The folder itself, for the page that lists what is in it. A folder the
+// reader made as `fonts` is taken as readily as `Fonts`: the card is plugged
+// into a computer, and a folder name is not worth a round trip to fix.
 void fonts_user_folder(char *out, size_t size) {
 	snprintf(out, size, "%s/Fonts", user_dir);
+	struct stat st;
+	if (stat(out, &st) != 0) {
+		snprintf(out, size, "%s/fonts", user_dir);
+	}
 }
 
 // The name in the settings, opened through the folder the reader keeps them

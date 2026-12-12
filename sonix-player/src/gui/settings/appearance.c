@@ -100,7 +100,6 @@ static void font_picked(void *user) {
 	}
 	config_set("ui", "font", want);
 	config_save();
-	fprintf(stderr, "fonts: chosen %s\\n", want[0] ? want : "the shipped face");
 }
 
 static void font_scan(void) {
