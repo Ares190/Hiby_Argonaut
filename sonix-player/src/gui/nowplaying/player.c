@@ -23,6 +23,7 @@
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/scrolltext.h"
@@ -3887,19 +3888,19 @@ static void update_fav_button(void) {
 		starred = state.current_file[0] && library_fav_contains(state.current_file);
 	}
 
-	// The star's colour is decided here and nowhere else. This function runs
-	// last on every track change, so anything that tints the star elsewhere is
+	// The heart's colour is decided here and nowhere else. This function runs
+	// last on every track change, so anything that tints it elsewhere is
 	// overwritten.
 	//
-	// An empty star is drawn in the disc's own ink so that it reads on it; a
-	// filled one keeps the yellow, which is the same on every page of the
-	// player and is what says "favourite" rather than "here is the album's
+	// The unmarked heart is drawn in the disc's own ink so that it reads on
+	// the artwork; the marked one keeps the fixed red, the same on every page
+	// of the player, which says "favourite" rather than "here is the album's
 	// colour again".
 	if (starred) {
-		lv_image_set_src(fav_btn_icon, &icon_star_filled);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
+		lv_image_set_src(fav_btn_icon, &zp_heart_fill);
+		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(229, 57, 53), 0); // the fixed red #E53935, baked into the fill
 	} else {
-		lv_image_set_src(fav_btn_icon, &icon_star);
+		lv_image_set_src(fav_btn_icon, &zp_heart);
 		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);

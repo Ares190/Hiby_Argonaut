@@ -14,6 +14,7 @@ lv_style_t theme_style_card_pressed;
 lv_style_t theme_style_text;
 lv_style_t theme_style_text_dim;
 lv_style_t theme_style_icon;
+lv_style_t theme_style_icon_accent;
 lv_style_t theme_style_switch;		   // switch track, off state
 lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
@@ -286,6 +287,7 @@ static void apply_palette(void) {
 	lv_style_set_text_color(&theme_style_text_dim, active->text_secondary);
 
 	lv_style_set_image_recolor(&theme_style_icon, active->text_primary);
+	lv_style_set_image_recolor(&theme_style_icon_accent, active->accent);
 
 	lv_style_set_bg_color(&theme_style_switch, active->surface_pressed);
 	lv_style_set_bg_color(&theme_style_switch_checked, active->accent);
@@ -319,7 +321,9 @@ void theme_init(void) {
 	lv_style_init(&theme_style_text_dim);
 
 	lv_style_init(&theme_style_icon);
+	lv_style_init(&theme_style_icon_accent);
 	lv_style_set_image_recolor_opa(&theme_style_icon, LV_OPA_COVER);
+	lv_style_set_image_recolor_opa(&theme_style_icon_accent, LV_OPA_COVER);
 
 	lv_style_init(&theme_style_switch);
 	lv_style_set_bg_opa(&theme_style_switch, LV_OPA_COVER);

@@ -122,6 +122,7 @@ personas y estos proyectos.**
 |---|---|
 | [**LVGL**](https://lvgl.io) | La librería de interfaz gráfica sobre la que está escrito todo |
 | [**FreeType**](https://freetype.org) | El dibujo de las tipografías |
+| [**Pixelarticons**](https://github.com/halfmage/pixelarticons) | Los iconos de la barra y el panel (batería, volumen, Wi-Fi, transporte, el corazón de favoritos), usados tal cual salen de su set bajo licencia MIT. La licencia y el crédito están en `LICENSE-pixelarticons` |
 | [**Navidrome**](https://www.navidrome.org) | El servidor Subsonic con el que se integra (y su [API](https://www.navidrome.org/docs/developers/subsonic-api/), de la que aprendí cómo funciona) |
 | [**HiBy**](https://hiby.com) | El hardware. Un aparato muy bien hecho |
 | **Ingenic** y **Cirrus Logic** | El procesador X1600 y el DAC CS43131 |

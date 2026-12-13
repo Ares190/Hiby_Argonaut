@@ -47,37 +47,299 @@ def bake(path, name, size, tint=None):
         return out
 
 
+def bake_combo(srcdir, size):
+    """Shuffle and repeat at once, for the endless-shuffle mode. Both glyphs
+    are the set's own, only placed together: the shuffle fills the square and
+    the loop sits in its corner."""
+    import tempfile
+    from PIL import Image
+    def render(fn, n):
+        with tempfile.TemporaryDirectory() as tmp:
+            png = os.path.join(tmp, "i.png")
+            subprocess.run(
+                ["magick", "-background", "none", os.path.join(srcdir, fn + ".svg"),
+                 "-filter", "point", "-resize", f"{n}x{n}", png],
+                check=True, capture_output=True,
+            )
+            im = Image.open(png).convert("RGBA")
+            return im if im.size == (n, n) else im.resize((n, n), Image.NEAREST)
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    sh = render("shuffle", size)
+    im.paste(sh, (0, 0), sh)
+    badge = int(size * 0.5)
+    rp = render("repeat", badge)
+    im.paste(rp, (size - badge, size - badge), rp)
+    out = []
+    px = im.load()
+    for y in range(size):
+        for x in range(size):
+            r, g, b, a = px[x, y]
+            out.append("0x00, 0x00, 0x00, 0x00" if a == 0 else f"0x{b:02x}, 0x{g:02x}, 0x{r:02x}, 0x{a:02x}")
+    return out
+
+
+def bake_wifi_off(path, size):
+    """The wifi drawing with nothing lit: the same icon, more transparent."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", path, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        px = im.load()
+        out = []
+        for y in range(size):
+            for x in range(size):
+                r, g, b, a = px[x, y]
+                out.append("0x00, 0x00, 0x00, 0x00" if a == 0 else f"0x{b:02x}, 0x{g:02x}, 0x{r:02x}, 0x46, 0x46, 0x46, 0x46"[:0] or f"0x{b:02x}, 0x{g:02x}, 0x{r:02x}, 0x46")
+        return out
+
+
+def bake_wifi(path, size, waves):
+    """The wifi signal: one drawing, with fewer waves lit the weaker it is.
+    The waves are separate pieces in the art, so they are picked up one by
+    one from the outside in -- the wave is taken away whole, never cut."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", path, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        px = im.load()
+        seen = set()
+        piezas = []
+        for y in range(size):
+            for x in range(size):
+                if px[x, y][3] > 0 and (x, y) not in seen:
+                    comp = []
+                    st = [(x, y)]
+                    seen.add((x, y))
+                    while st:
+                        a, b = st.pop()
+                        comp.append((a, b))
+                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                                       (1, 1), (-1, -1), (1, -1), (-1, 1)):
+                            nx, ny = a + dx, b + dy
+                            if 0 <= nx < size and 0 <= ny < size and px[nx, ny][3] > 0 and (nx, ny) not in seen:
+                                seen.add((nx, ny))
+                                st.append((nx, ny))
+                    piezas.append(comp)
+        # inner first: the dot at the bottom, then the waves outward
+        piezas.sort(key=lambda c: -(sum(p[1] for p in c) / len(c)))
+        out = ["0x00, 0x00, 0x00, 0x00"] * (size * size)
+        for comp in piezas[:waves]:
+            for (x, y) in comp:
+                out[y * size + x] = "0xff, 0xff, 0xff, 0xff"
+        return out
+
+
+def bake_alert(src, size):
+    """The low battery: the body in the fixed red of the warning, and the
+    mark inside in white. Both colours are baked in, because the warning is
+    carried by the shape and must read the same in any theme."""
+    import tempfile
+    from PIL import Image, ImageDraw
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", src, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        px = im.load()
+        for y in range(size):
+            for x in range(size):
+                r, g, b, a = px[x, y]
+                if a == 0:
+                    px[x, y] = (0, 0, 0, 0)
+                else:
+                    px[x, y] = (229, 57, 53, 255)
+        d = ImageDraw.Draw(im)
+        s_ = size / 38.0
+        d.rectangle([16 * s_, 11 * s_, 19 * s_, 21 * s_], fill=(255, 255, 255, 255))
+        d.rectangle([16 * s_, 23 * s_, 19 * s_, 26 * s_], fill=(255, 255, 255, 255))
+        out = []
+        px = im.load()
+        for y in range(size):
+            for x in range(size):
+                r, g, b, a = px[x, y]
+                if a == 0:
+                    out.append("0x00, 0x00, 0x00, 0x00")
+                else:
+                    out.append(f"0x{b:02x}, 0x{g:02x}, 0x{r:02x}, 0x{a:02x}")
+        return out
+
+
+def bake_bolt(src, canvas, bolt):
+    """The charging bolt: the zap drawn at its own crisp size and centred on
+    the battery's canvas, so it lays over the shell where the old one did."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", src, "-filter", "point",
+             "-resize", f"{bolt}x{bolt}", png],
+            check=True, capture_output=True,
+        )
+        small = Image.open(png).convert("RGBA")
+        if small.size != (bolt, bolt):
+            small = small.resize((bolt, bolt), Image.NEAREST)
+        im = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+        im.paste(small, ((canvas - bolt) // 2, (canvas - bolt) // 2), small)
+        px = im.load()
+        out = []
+        for y in range(canvas):
+            for x in range(canvas):
+                r, g, b, a = px[x, y]
+                if a == 0:
+                    out.append("0x00, 0x00, 0x00, 0x00")
+                else:
+                    out.append(f"0x{b:02x}, 0x{g:02x}, 0x{r:02x}, 0x{a:02x}")
+        return out
+
+
+def bake_filled_heart(src, size):
+    """The heart as a favourite: the same outline, its inside filled solid in
+    the fixed red -- liked is red whoever is looking."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", src, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        px = im.load()
+        seen = set()
+        stack = [(0, 0)]
+        while stack:
+            x, y = stack.pop()
+            if (x, y) in seen or x < 0 or y < 0 or x >= size or y >= size:
+                continue
+            seen.add((x, y))
+            if px[x, y][3] != 0:
+                continue
+            stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+        out = []
+        for y in range(size):
+            for x in range(size):
+                if px[x, y][3] == 0 and (x, y) in seen:
+                    out.append("0x00, 0x00, 0x00, 0x00")
+                else:
+                    out.append("0x35, 0x39, 0xe5, 0xff")  # red #E53935, BGRA
+        return out
+
+
 def main():
     src, dst = sys.argv[1], sys.argv[2]
-    # nombre.svg -> (tamano, tinte). El tinte solo donde el color comunica.
-    PLAN = {
-        "heart": (48, (229, 57, 53)),   # el favorito es rojo, mire quien mire
-    }
-    DEFAULT = (48, None)
+    # name -> (size, mode). Sizes are the hole each icon fills in the bar and
+    # the panel; the pixel grid scales up with nearest neighbour, hard-edged,
+    # which is how the old battery art was made too. Modes: tint left white
+    # for the theme to colour; "alert" and "heart-fill" bake their own colours.
+    PLAN = [
+        # battery: one drawing per level, and the warning (fixed red + "!")
+        ("battery", "zp_battery", 38, "plain"),
+        ("battery-full", "zp_battery_full", 38, "plain"),
+        ("battery-medium", "zp_battery_medium", 38, "plain"),
+        ("battery-low", "zp_battery_low", 38, "plain"),
+        ("battery-low", "zp_battery_alert", 38, "alert"),
+        ("zap", "zp_zap", 38, "plain"),
+        # volume: five steps, mute to loud
+        ("volume-x", "zp_volume_x", 30, "plain"),
+        ("volume", "zp_volume", 30, "plain"),
+        ("volume-1", "zp_volume_1", 30, "plain"),
+        ("volume-2", "zp_volume_2", 30, "plain"),
+        ("volume-3", "zp_volume_3", 30, "plain"),
+        # wifi: one wave more per level, and the same drawing dimmed
+        ("wifi", "zp_wifi_1", 34, "wifi1"),
+        ("wifi", "zp_wifi_2", 34, "wifi2"),
+        ("wifi", "zp_wifi_3", 34, "wifi3"),
+        ("wifi", "zp_wifi_4", 34, "wifi4"),
+        ("wifi", "zp_wifi_off", 34, "wifioff"),
+        # what is plugged in, and what is playing
+        ("headphone", "zp_headphone", 26, "plain"),
+        ("airplay", "zp_airplay", 26, "plain"),
+        ("play", "zp_play_status", 26, "plain"),
+        ("pause", "zp_pause_status", 26, "plain"),
+        # the transport on the panel's big button
+        ("play", "zp_play_lg", 48, "plain"),
+        ("pause", "zp_pause_lg", 48, "plain"),
+        ("stop", "zp_stop_lg", 48, "plain"),
+        # the solid pair, kept for the player's own buttons
+        ("pause-solid", "zp_pause_solid", 48, "plain"),
+        ("stop-solid", "zp_stop_solid", 48, "plain"),
+        # repeat, one, shuffle, and the endless shuffle (both glyphs together)
+        ("repeat", "zp_repeat", 30, "plain"),
+        ("repeat-1", "zp_repeat_1", 30, "plain"),
+        ("shuffle", "zp_shuffle", 30, "plain"),
+        ("shuffle", "zp_shuffle_repeat", 30, "combo"),
+        ("star", "zp_star", 32, "plain"),
+        # the favourite: contour when not marked, solid red when marked
+        ("heart", "zp_heart", 32, "plain"),
+        ("heart", "zp_heart_fill", 32, "heartfill"),
+    ]
 
     lines = []
     names = []
-    for fn in sorted(os.listdir(src)):
-        if not fn.endswith(".svg"):
-            continue
-        name = os.path.splitext(fn)[0].replace("-", "_")
-        size, tint = PLAN.get(name, DEFAULT)
-        data = bake(os.path.join(src, fn), name, size, tint)
+    for fn, name, size, mode in PLAN:
+        path = os.path.join(src, fn + ".svg")
+        if mode == "alert":
+            data = bake_alert(path, size)
+        elif mode == "heartfill":
+            data = bake_filled_heart(path, size)
+        elif mode == "bolt24":
+            data = bake_bolt(path, size, 16)
+        elif mode == "wifioff":
+            data = bake_wifi_off(path, size)
+        elif mode == "combo":
+            data = bake_combo(src, size)
+        elif mode.startswith("wifi"):
+            waves = int(mode[-1])
+            data = bake_wifi(path, size, waves)
+        else:
+            data = bake(path, name, size, None)
         names.append((name, size))
-        body = ",\n\t".join(", ".join(data[i:i + 12]) for i in range(0, len(data), 12))
-        lines.append(f"// {fn}\nstatic const uint8_t icon_{name}_data[] = {{\n\t{body}\n}};\n")
+        cuerpo = ",\n\t".join(", ".join(data[i:i + 12]) for i in range(0, len(data), 12))
+        lines.append(f"static const uint8_t {name}_data[] = {{\n\t{cuerpo}\n}};\n")
         lines.append(
-            f"const lv_image_dsc_t icon_{name} = {{\n"
+            f"const lv_image_dsc_t {name} = {{\n"
             f"\t.header = {{\n\t\t.magic = LV_IMAGE_HEADER_MAGIC,\n"
             f"\t\t.cf = LV_COLOR_FORMAT_ARGB8888,\n\t\t.w = {size},\n\t\t.h = {size},\n"
             f"\t\t.stride = {size * 4},\n\t}},\n"
-            f"\t.data_size = sizeof(icon_{name}_data),\n\t.data = icon_{name}_data,\n}};\n"
+            f"\t.data_size = sizeof({name}_data),\n\t.data = {name}_data,\n}};\n"
         )
 
     with open(dst, "w") as f:
         f.write("/* Generated by tools/make-icons-from-svg.py from Pixelarticons (MIT).\n"
-                " * Copyright (c) halfmage/pixelarticons. Distributed under the SIL-open\n"
-                " * compatible MIT licence; see LICENSE-pixelarticons in this repository. */\n")
+                " * Copyright (c) halfmage/pixelarticons. Distributed under the MIT\n"
+                " * licence; see LICENSE-pixelarticons in this repository.\n"
+                " *\n"
+                " * The bar and panel icons, on the square pixel grid of the rest of the\n"
+                " * interface, left white so the theme can tint them. Two keep their own\n"
+                " * colours and are never tinted: the low battery, whose warning is carried\n"
+                " * by the shape, and the heart, where a favourite is red whoever is\n"
+                " * looking. */\n"
+                "#include <stdint.h>\n#include \"lvgl/lvgl.h\"\n\n")
         f.write("\n".join(lines))
     print(f"{len(names)} iconos escritos en {dst}")
 

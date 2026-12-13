@@ -267,11 +267,11 @@ static void refresh_repeat_icon(void) {
 		color = active;
 		break;
 	case PLAYBACK_MODE_SHUFFLE_REPEAT:
-		glyph = &icon_shuffle_repeat;
+		glyph = &zp_shuffle_repeat;
 		color = active;
 		break;
 	default:
-		glyph = &icon_repeat_off;
+		glyph = &zp_repeat;
 		color = inactive;
 		break;
 	}
@@ -304,9 +304,9 @@ static void refresh_now_playing_card(void) {
 
 	// A live stream cannot be paused, so on a radio the button becomes the stop
 	// the player also shows.
-	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &icon_pause_large : &zp_play;
+	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &zp_pause_lg : &zp_play_lg;
 	if (state.live && state.status == AUDIO_STATUS_PLAYING) {
-		glyph = &zp_stop;
+		glyph = &zp_stop_lg;
 	}
 	lv_image_set_src(np_play_icon, glyph);
 
@@ -431,7 +431,7 @@ static void refresh_now_playing_card(void) {
 	// not follow the theme, because "liked" is not a state of the interface
 	// but of the thing being liked.
 	lv_image_set_src(np_star_icon, fav ? &zp_heart_fill : &zp_heart);
-	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(229, 57, 53) : theme()->text_secondary, 0);
+	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(229, 57, 53) : theme()->accent, 0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
 
 	refresh_repeat_icon();
@@ -2305,7 +2305,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
 	np_play_btn = play_btn;
 	np_play_icon = lv_image_create(play_btn);
-	lv_obj_add_style(np_play_icon, &theme_style_icon, 0);
+	lv_obj_add_style(np_play_icon, &theme_style_icon_accent, 0);
 	lv_obj_center(np_play_icon);
 
 	lv_obj_t *next_btn = make_flat_button(transport, 76, next_cb);

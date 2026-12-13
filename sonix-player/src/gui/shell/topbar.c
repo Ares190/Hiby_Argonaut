@@ -34,31 +34,26 @@
 #include "src/system/net/wifi.h"
 #include "src/system/net/wifitransfer.h"
 
-// The battery bitmaps are rendered from 24x24 SVGs at this size. The shell is
-// drawn by the icon; the charge level is a plain rectangle behind it, showing
-// through the icon's transparent middle.
+// The battery is five drawings now, not a shell with a bar behind it: the
+// level is baked into each one (full, half, low, empty) and the warning is a
+// drawing of its own. All of them are 38px, the size of the slot.
 #define BATTERY_ICON_SIZE 38
 
-// The inner cavity of the battery shell, in the SVG's 24x24 coordinates: the
-// body rect runs 2..18 with a 2px stroke centred on it, so the hole is 3..17
-// across and 7..17 down.
-#define BATTERY_CAVITY_X 3
-#define BATTERY_CAVITY_Y 7
-#define BATTERY_CAVITY_W 14
-#define BATTERY_CAVITY_H 10
-
-// The charging shell is the same body with a notch cut top and bottom for the
-// bolt to pass through, so any fill drawn inside it leaks through the openings
-// as a stripe above and below the outline. While charging the level bar is
-// therefore omitted: the bolt says what is happening and the percentage beside
-// it says how far along.
-
-// Below this the fill turns red instead of green.
+// Where each drawing takes over, and below the last line the warning replaces
+// the battery entirely: "queda poco". The warning keeps its own colours and
+// says its piece with the mark inside the battery, so it reads the same in a
+// theme that is itself red (B1).
+#define BATTERY_FULL_PERCENT 70
+#define BATTERY_MEDIUM_PERCENT 40
+#define BATTERY_LOW_ICON_PERCENT 25
 #define BATTERY_LOW_PERCENT 15
 
-// Where the volume glyph changes: silent, quiet, loud.
+// Where the five volume drawings change: mute under the first line, then the
+// bare speaker, then one wave more each step up.
 #define VOLUME_LOW_PERCENT 1
-#define VOLUME_HIGH_PERCENT 55
+#define VOLUME_BASE_PERCENT 20
+#define VOLUME_MID_PERCENT 50
+#define VOLUME_HIGH_PERCENT 80
 
 // A radio that is on but connected to nothing is drawn at this opacity; full
 // opacity means something is on the other end.
@@ -91,9 +86,8 @@
 
 static lv_obj_t *top_bar;
 static lv_obj_t *bat_widget;
-static lv_obj_t *bat_fill;
+static bool bat_warning; // the warning is up; nothing tints it
 static lv_obj_t *bat_shell;
-static lv_obj_t *bat_bolt;
 static lv_obj_t *bat_label;
 static lv_obj_t *vol_label;
 static lv_obj_t *vol_icon;
@@ -136,8 +130,8 @@ static bool tint_held; // topbar_tint_hold()
 static lv_style_t tint_text_style;
 static lv_style_t tint_icon_style;
 
-// The battery shell's colour: the ink, or the theme's, and quieter when the
-// level is not known.
+// The battery shell's colour: the theme's (Color del tema), and quieter when
+// the level is not known. The warning keeps its own and never passes here.
 // Up over the player's artwork (topbar_set_over_artwork): white on the
 // picture, whatever the theme or the page underneath says.
 static bool over_art;
@@ -149,13 +143,10 @@ static lv_color_t shell_color(bool known) {
 	if (tint_active) {
 		return known ? tint_ink : lv_color_mix(tint_ink, tint_bg, 140);
 	}
-	return known ? theme()->text_primary : theme()->text_secondary;
+	return known ? theme()->accent : lv_color_mix(theme()->accent, theme()->panel, 140);
 }
 static lv_timer_t *clock_timer;
 static lv_timer_t *radio_timer;
-
-// Cavity geometry scaled to BATTERY_ICON_SIZE, worked out once at init.
-static int cavity_x, cavity_y, cavity_w, cavity_h;
 
 // Parses the sysfs capacity string. Returns -1 when it is not a number: the
 // host build has no battery and its reader returns "!!".
@@ -171,45 +162,59 @@ static int parse_percent(const char *text) {
 	return value;
 }
 
-// Repaints the battery indicator: level as the width of the coloured bar
-// inside the shell, plus the charging bolt on top when the charger is in.
+// Repaints the battery indicator. The level is which drawing is up: the four
+// batteries carry their fill in the icon itself. Below the low line the
+// warning takes over -- fixed red, the mark inside it, and nothing tints it --
+// and while the charger is in the bolt stands for the battery, with the
+// percentage beside it saying how far along (B1).
 static void update_battery_indicator(int percent, bool charging) {
-	lv_image_set_src(bat_shell, charging ? &icon_battery_charging_body : &icon_battery);
-
 	if (charging) {
-		lv_obj_set_hidden(bat_bolt, false);
-	} else {
-		lv_obj_set_hidden(bat_bolt, true);
+		lv_image_set_src(bat_shell, &zp_zap);
+		lv_obj_set_style_image_recolor_opa(bat_shell, LV_OPA_COVER, 0);
+		lv_obj_set_style_image_recolor(bat_shell, shell_color(percent >= 0), 0);
+		bat_warning = false;
+		if (percent < 0) {
+			lv_label_set_text(bat_label, "--%");
+		} else {
+			lv_label_set_text_fmt(bat_label, "%d%%", percent);
+		}
+		return;
 	}
 
 	if (percent < 0) {
-		// Unknown level: empty shell, with nothing to fill in.
-		lv_obj_set_hidden(bat_fill, true);
+		// Unknown level: the empty shell, with nothing to fill in.
+		lv_image_set_src(bat_shell, &zp_battery);
+		lv_obj_set_style_image_recolor_opa(bat_shell, LV_OPA_COVER, 0);
 		lv_obj_set_style_image_recolor(bat_shell, shell_color(false), 0);
+		bat_warning = false;
 		lv_label_set_text(bat_label, "--%");
 		return;
 	}
 
 	lv_label_set_text_fmt(bat_label, "%d%%", percent);
 
-	lv_obj_set_style_image_recolor(bat_shell, shell_color(true), 0);
-
-	if (charging) {
-		lv_obj_set_hidden(bat_fill, true);
+	if (percent <= BATTERY_LOW_PERCENT) {
+		lv_image_set_src(bat_shell, &zp_battery_alert);
+		// The warning keeps its own colours: red body, white mark. Nothing
+		// recolours it -- least of all a theme that is itself red.
+		lv_obj_remove_local_style_prop(bat_shell, LV_STYLE_IMAGE_RECOLOR, 0);
+		lv_obj_remove_local_style_prop(bat_shell, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
+		bat_warning = true;
 		return;
 	}
 
-	lv_obj_set_hidden(bat_fill, false);
-
-	int width = (cavity_w * percent) / 100;
-	if (width < 3 && percent > 0)
-		width = 3; // a nearly flat battery must still read as a red sliver
-
-	lv_obj_set_pos(bat_fill, cavity_x, cavity_y);
-	lv_obj_set_size(bat_fill, width, cavity_h);
-
-	lv_color_t color = (percent <= BATTERY_LOW_PERCENT) ? lv_color_make(220, 60, 50) : lv_color_make(60, 190, 90);
-	lv_obj_set_style_bg_color(bat_fill, color, 0);
+	bat_warning = false;
+	const lv_image_dsc_t *level = &zp_battery_full;
+	if (percent <= BATTERY_LOW_ICON_PERCENT) {
+		level = &zp_battery;
+	} else if (percent <= BATTERY_MEDIUM_PERCENT) {
+		level = &zp_battery_low;
+	} else if (percent <= BATTERY_FULL_PERCENT) {
+		level = &zp_battery_medium;
+	}
+	lv_image_set_src(bat_shell, level);
+	lv_obj_set_style_image_recolor_opa(bat_shell, LV_OPA_COVER, 0);
+	lv_obj_set_style_image_recolor(bat_shell, shell_color(true), 0);
 }
 
 // Redraws the clock. Before the time has been set there is nothing truthful to
@@ -270,6 +275,10 @@ void topbar_refresh_volume(int percent) {
 	const lv_image_dsc_t *icon = &zp_volume_3;
 	if (percent < VOLUME_LOW_PERCENT) {
 		icon = &zp_volume_x;
+	} else if (percent < VOLUME_BASE_PERCENT) {
+		icon = &zp_volume;
+	} else if (percent < VOLUME_MID_PERCENT) {
+		icon = &zp_volume_1;
 	} else if (percent < VOLUME_HIGH_PERCENT) {
 		icon = &zp_volume_2;
 	}
@@ -333,7 +342,7 @@ static void refresh_headphone_icon(void) {
 		lv_obj_set_hidden(hp_icon, false);
 		return;
 	}
-	lv_image_set_src(hp_icon, &icon_headphones);
+	lv_image_set_src(hp_icon, &zp_headphone);
 
 	if (state == JACK_NONE) {
 		lv_obj_set_hidden(hp_icon, true);
@@ -439,11 +448,11 @@ void topbar_refresh_radios(void) {
 				lv_image_set_src(wifi_icon, glyph);
 				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
 			} else {
-				// On but attached to nothing: the full arc, faded. The empty
-				// glyph is a single dot at this size and reads as a speck of dust
-				// rather than a radio.
-				lv_image_set_src(wifi_icon, &icon_wifi_max);
-				lv_obj_set_style_image_opa(wifi_icon, RADIO_IDLE_OPA, 0);
+				// On but attached to nothing: the radio drawing with nothing
+				// lit -- the same icon, more transparent (W5). The dim is baked
+				// into the glyph, so it survives the accent recolour.
+				lv_image_set_src(wifi_icon, &zp_wifi_off);
+				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
 			}
 		}
 	}
@@ -562,16 +571,16 @@ static void refresh_play_icon(const device_state_t *state) {
 	airplay_state_t ap;
 	airplay_get_state(&ap);
 	if (ap.playing) {
-		lv_image_set_src(play_icon, &icon_airplay_status);
+		lv_image_set_src(play_icon, &zp_airplay);
 		lv_obj_remove_local_style_prop(play_icon, LV_STYLE_IMAGE_RECOLOR, 0);
 		lv_obj_set_hidden(play_icon, false);
 		return;
 	}
 
 	if (state->status == AUDIO_STATUS_PLAYING) {
-		lv_image_set_src(play_icon, &icon_play_status);
+		lv_image_set_src(play_icon, &zp_play_status);
 	} else if (state->current_file[0]) {
-		lv_image_set_src(play_icon, &icon_pause_status);
+		lv_image_set_src(play_icon, &zp_pause_status);
 	} else {
 		lv_obj_set_hidden(play_icon, true);
 		return;
@@ -897,8 +906,8 @@ void topbar_init(gui_config_t *cfg) {
 
 	// Glyph first, then the number: the icon says what the number means.
 	vol_icon = lv_image_create(container_left);
-	lv_image_set_src(vol_icon, &icon_volume_high);
-	lv_obj_add_style(vol_icon, &theme_style_icon, 0);
+	lv_image_set_src(vol_icon, &zp_volume_3);
+	lv_obj_add_style(vol_icon, &theme_style_icon_accent, 0);
 
 	vol_label = lv_label_create(container_left);
 	lv_label_set_text(vol_label, "--");
@@ -908,22 +917,22 @@ void topbar_init(gui_config_t *cfg) {
 	// The jack indicator: appears when headphones are plugged in, theme-coloured
 	// for the 3.5 mm jack and gold for the 4.4 mm balanced one.
 	hp_icon = lv_image_create(container_left);
-	lv_image_set_src(hp_icon, &icon_headphones);
-	lv_obj_add_style(hp_icon, &theme_style_icon, 0);
+	lv_image_set_src(hp_icon, &zp_headphone);
+	lv_obj_add_style(hp_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(hp_icon, true);
 
 	// What the player is doing, right of the jack indicator: play while a track
 	// runs, pause while one is loaded and stopped, hidden when nothing is loaded.
 	play_icon = lv_image_create(container_left);
-	lv_image_set_src(play_icon, &icon_play_status);
-	lv_obj_add_style(play_icon, &theme_style_icon, 0);
+	lv_image_set_src(play_icon, &zp_play_status);
+	lv_obj_add_style(play_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(play_icon, true);
 
 	// Right of it, Detect changes while it runs and briefly once it is done
 	// (topbar_set_library_check).
 	library_icon = lv_image_create(container_left);
 	lv_image_set_src(library_icon, &icon_library_checking);
-	lv_obj_add_style(library_icon, &theme_style_icon, 0);
+	lv_obj_add_style(library_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(library_icon, true);
 
 	// And right of that, the SonixLink logo while a phone is on the other end.
@@ -932,7 +941,7 @@ void topbar_init(gui_config_t *cfg) {
 	// true and this only adds who is asking.
 	sonixlink_icon = lv_image_create(container_left);
 	lv_image_set_src(sonixlink_icon, &icon_sonixlink_status);
-	lv_obj_add_style(sonixlink_icon, &theme_style_icon, 0);
+	lv_obj_add_style(sonixlink_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(sonixlink_icon, true);
 
 	// The right-hand group: radios, charge percentage and battery, packed to the
@@ -957,12 +966,12 @@ void topbar_init(gui_config_t *cfg) {
 	// topbar_refresh_radios() decides what is shown.
 	bt_icon = lv_image_create(container_right);
 	lv_image_set_src(bt_icon, &icon_bluetooth_status);
-	lv_obj_add_style(bt_icon, &theme_style_icon, 0);
+	lv_obj_add_style(bt_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(bt_icon, true);
 
 	wifi_icon = lv_image_create(container_right);
-	lv_image_set_src(wifi_icon, &icon_wifi_max);
-	lv_obj_add_style(wifi_icon, &theme_style_icon, 0);
+	lv_image_set_src(wifi_icon, &zp_wifi_4);
+	lv_obj_add_style(wifi_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_hidden(wifi_icon, true);
 
 	// Charge level as a number, immediately left of the shell.
@@ -972,15 +981,8 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_add_style(bat_label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(bat_label, &font_ui_24, 0);
 
-	// The battery indicator is stacked fill first, shell over it, charging bolt
-	// above both. The cavity is sized by scaling both edges and taking the
-	// difference rather than scaling width and height directly: rounding each
-	// independently leaves the fill a pixel short of the bottom of the shell.
-	cavity_x = (BATTERY_CAVITY_X * BATTERY_ICON_SIZE) / 24;
-	cavity_y = (BATTERY_CAVITY_Y * BATTERY_ICON_SIZE) / 24;
-	cavity_w = (((BATTERY_CAVITY_X + BATTERY_CAVITY_W) * BATTERY_ICON_SIZE + 23) / 24) - cavity_x;
-	cavity_h = (((BATTERY_CAVITY_Y + BATTERY_CAVITY_H) * BATTERY_ICON_SIZE + 23) / 24) - cavity_y;
-
+	// The battery is one image now: whichever drawing the level calls for,
+	// recoloured by hand so the warning can keep its own colours.
 	bat_widget = lv_obj_create(container_right);
 	lv_obj_set_size(bat_widget, BATTERY_ICON_SIZE, BATTERY_ICON_SIZE);
 	lv_obj_set_style_bg_opa(bat_widget, 0, 0);
@@ -988,28 +990,11 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_all(bat_widget, 0, 0);
 	lv_obj_set_scrollable(bat_widget, false);
 
-	bat_fill = lv_obj_create(bat_widget);
-	lv_obj_set_pos(bat_fill, cavity_x, cavity_y);
-	lv_obj_set_size(bat_fill, cavity_w, cavity_h);
-	lv_obj_set_style_bg_color(bat_fill, lv_color_make(60, 190, 90), 0);
-	lv_obj_set_style_bg_opa(bat_fill, LV_OPA_COVER, 0);
-	lv_obj_set_style_border_width(bat_fill, 0, 0);
-	lv_obj_set_style_radius(bat_fill, 1, 0);
-	lv_obj_set_style_pad_all(bat_fill, 0, 0);
-	lv_obj_set_scrollable(bat_fill, false);
-
 	bat_shell = lv_image_create(bat_widget);
-	lv_image_set_src(bat_shell, &icon_battery);
-	lv_obj_set_style_image_recolor(bat_shell, theme()->text_primary, 0);
+	lv_image_set_src(bat_shell, &zp_battery);
+	lv_obj_set_style_image_recolor(bat_shell, theme()->accent, 0);
 	lv_obj_set_style_image_recolor_opa(bat_shell, LV_OPA_COVER, 0);
 	lv_obj_set_pos(bat_shell, 0, 0);
-
-	bat_bolt = lv_image_create(bat_widget);
-	lv_image_set_src(bat_bolt, &icon_battery_charging_bolt);
-	lv_obj_set_style_image_recolor(bat_bolt, lv_color_make(245, 205, 60), 0);
-	lv_obj_set_style_image_recolor_opa(bat_bolt, LV_OPA_COVER, 0);
-	lv_obj_set_pos(bat_bolt, 0, 0);
-	lv_obj_set_hidden(bat_bolt, true);
 
 	// Clock, centred on the bar and independent of everything around it.
 	clock_label = clocklabel_create(top_bar, &font_ui_24, 24, &font_ui_14, 14);

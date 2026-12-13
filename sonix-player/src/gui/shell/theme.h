@@ -29,6 +29,7 @@ extern lv_style_t theme_style_card_pressed;
 extern lv_style_t theme_style_text;
 extern lv_style_t theme_style_text_dim;
 extern lv_style_t theme_style_icon;
+extern lv_style_t theme_style_icon_accent; // the same, but in the theme colour
 extern lv_style_t theme_style_switch;
 extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome icons
 
