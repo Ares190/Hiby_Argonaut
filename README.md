@@ -9,8 +9,8 @@
 > Los créditos están [más abajo](#créditos) y son la parte más importante de este documento.
 
 > [!NOTE]
-> Proyecto personal, hecho para la comunidad y sin ánimo de lucro.
-> Lo he hecho **usando IA**, y quiero decirlo con claridad: no me las doy de inteligente.
+> Proyecto personal, hecho para aportar un poco a la comunidad y aprender en el proceso.
+> Lo he hecho **usando IA**, aprendiendo del funcionamiento del sistema y cambiandos o ajustando piezas del mismo.
 > Soy una persona curiosa con ganas de aprender, divertirse en el proceso y compartir lo que sale.
 
 ---
@@ -151,17 +151,16 @@ y a la gente que prueba, comenta y comparte. Un firmware sin nadie que lo pruebe
 
 ## Una nota honesta
 
-Este proyecto existe porque un día quise que mi reproductor sonara mejor y mostrara mi
+Este proyecto existe porque un día quise que mi reproductor se viera mejor y encontre SONIX_ZERO y mostrara mi
 música de otra manera. No soy ingeniero de audio ni de software: **soy una persona curiosa**,
 con ganas de aprender, de hacerme preguntas, de equivocarme y de reírme en el camino.
 
-**Lo he hecho con ayuda de IA**, y me parece importante decirlo en voz alta. No quiero que
-nadie piense que esto sale de una cabeza genial: sale de alguien haciendo preguntas,
+**Lo he hecho con ayuda de IA**, sale de alguien haciendo preguntas,
 leyendo lo que otros escribieron, probando cosas y compartiendo lo que funciona. La IA ha
 sido una herramienta más, como el soldador o el editor de texto.
 
 Lo que sí es mío es la intención: **esto es solo un proyecto para aportar algo a la comunidad.**
-No se vende, no se cobra, no hay premium ni versiones de pago. Si te sirve, úsalo. Si lo
+Si te sirve, úsalo. Si lo
 mejoras, compártelo. Si encuentras un fallo, cuéntalo.
 
 **Todo lo bueno de aquí es de quienes lo crearon primero.** Los errores, esos sí, son míos.
