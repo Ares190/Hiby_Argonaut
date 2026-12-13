@@ -38,6 +38,7 @@ static grid_skin_t *grids;
 static bool grid_refresh_registered;
 static void refresh_grids(void) {
  for(grid_skin_t *g=grids;g;g=g->next) {
+
   gridpage_set_entries(g->grid,g->cfg,g->entries,g->count,g->columns,g->rows,g->clear);
  }
 }
@@ -182,6 +183,15 @@ static void update_remembered(lv_obj_t *grid, const grid_entry_t *entries, int c
 	for (grid_skin_t *g = grids; g; g = g->next) {
 		if (g->grid != grid) {
 			continue;
+		}
+		// The caller may well be reading the array it is handing over -- the
+		// refresh that repaints every grid hands each one its own -- so the
+		// copy is only needed when a different array is being given. Freeing
+		// the one in use is a use-after-free, and the cards drawn from it
+		// come out wrong or hang the page.
+		if (g->entries == entries) {
+			g->count = count;
+			return;
 		}
 		grid_entry_t *copy = NULL;
 		if (count > 0) {
