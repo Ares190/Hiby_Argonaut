@@ -93,13 +93,27 @@ static popover_item_t font_items[FONT_CHOICES_MAX];
 
 static void font_picked(void *user) {
 	int at = (int)(intptr_t)user;
-	const char *want = at < 0 ? "" : font_names[at];
-	if (!fonts_set_user_face(at < 0 ? NULL : font_names[at])) {
+	const char *name = at < 0 ? "" : font_names[at];
+
+	// The face is opened through the folder it lives in, while what is saved
+	// is its name: the card may be mounted somewhere else tomorrow.
+	char path[512];
+	path[0] = '\0';
+	if (at >= 0) {
+		char folder[512];
+		fonts_user_folder(folder, sizeof(folder));
+		snprintf(path, sizeof(path), "%s/%s", folder, name);
+	}
+
+	if (!fonts_set_user_face(path[0] ? path : NULL)) {
 		toast_error("appearance_font_failed");
 		return;
 	}
-	config_set("ui", "font", want);
+	config_set("ui", "font", name);
 	config_save();
+	// The change is on screen already, and saying so is the difference
+	// between a setting that works and one that looks broken.
+	toast_success("appearance_font_applied");
 }
 
 static void font_scan(void) {
