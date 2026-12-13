@@ -92,7 +92,7 @@ traducciones** que la sección de Música del sistema. Se leen como una sola cos
 
 ## Instalar
 
-1. Descarga `r1.upt` de la [última release](https://github.com/Ares190/SONIX_ARGONAUT/releases/latest).
+1. Descarga `r1.upt` de la [última release](https://github.com/Ares190/Sonix_Argonaut/releases/latest).
 2. Comprueba el SHA-256 que aparece en la release.
 3. **Batería por encima del 50 %.**
 4. Copia `r1.upt` a la **raíz de la tarjeta microSD**.
