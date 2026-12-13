@@ -1,4 +1,4 @@
-# SONIX ARGONAUT
+# Sonix_Argonaut
 
 > **Firmware alternativo para el reproductor HiBy R1.**
 > Un fork de [Sonix Player](https://github.com/Tartarus6/sonix-player) con la interfaz
