@@ -3294,6 +3294,7 @@ static void download_done(bool ok, const char *path) {
 
 
 
+
 void subsonicpage_init(gui_config_t *cfg) {
 	for (int i = 0; i < QOBUZART_SLOTS; i++) {
 		slot_owner[i] = -1;

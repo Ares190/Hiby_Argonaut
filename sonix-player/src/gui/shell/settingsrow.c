@@ -182,9 +182,16 @@ static void fit_title(lv_obj_t *label, int width) {
 
     // Dot headings for short Latin/Cyrillic labels; large text and other
     // writing systems keep the standard font and its complete coverage.
+    // Which scripts the dot alphabet can draw at all. It carries the Latin
+    // letters with their accents and the Cyrillic, and nothing else; a title
+    // with anything else in it stays in the standard font rather than coming
+    // out half drawn.
     bool supported=true;
     for(const unsigned char *p=(const unsigned char *)text;*p;) {
         if(*p<0x80) {p++;continue;}
+        // Latin-1 supplement: the accented vowels, the n-tilde and the
+        // diaeresis, which the alphabet draws.
+        if(*p==0xC3 && p[1]>=0x80 && p[1]<=0xBF) {p+=2;continue;}
         if((*p==0xD0 || *p==0xD1) && p[1]>=0x80 && p[1]<=0xBF) {p+=2;continue;}
         supported=false;break;
     }
