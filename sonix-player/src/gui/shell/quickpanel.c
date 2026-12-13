@@ -9,6 +9,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/audio/peqpage.h"
 #include "src/gui/library/audiobooks.h"
@@ -254,15 +255,15 @@ static void refresh_repeat_icon(void) {
 
 	switch (playlist_get_mode()) {
 	case PLAYBACK_MODE_REPEAT_ONE:
-		glyph = &icon_repeat_one;
+		glyph = &zp_repeat_1;
 		color = active;
 		break;
 	case PLAYBACK_MODE_REPEAT_ALL:
-		glyph = &icon_repeat_all;
+		glyph = &zp_repeat;
 		color = active;
 		break;
 	case PLAYBACK_MODE_SHUFFLE:
-		glyph = &icon_shuffle;
+		glyph = &zp_shuffle;
 		color = active;
 		break;
 	case PLAYBACK_MODE_SHUFFLE_REPEAT:
@@ -303,9 +304,9 @@ static void refresh_now_playing_card(void) {
 
 	// A live stream cannot be paused, so on a radio the button becomes the stop
 	// the player also shows.
-	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &icon_pause_large : &icon_play_large;
+	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &icon_pause_large : &zp_play;
 	if (state.live && state.status == AUDIO_STATUS_PLAYING) {
-		glyph = &icon_stop;
+		glyph = &zp_stop;
 	}
 	lv_image_set_src(np_play_icon, glyph);
 
@@ -426,8 +427,11 @@ static void refresh_now_playing_card(void) {
 	} else {
 		fav = state.current_file[0] && library_fav_contains(state.current_file);
 	}
-	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
-	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
+	// A favourite is a heart, and a heart is red whoever is looking: it does
+	// not follow the theme, because "liked" is not a state of the interface
+	// but of the thing being liked.
+	lv_image_set_src(np_star_icon, fav ? &zp_heart_fill : &zp_heart);
+	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(229, 57, 53) : theme()->text_secondary, 0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
 
 	refresh_repeat_icon();

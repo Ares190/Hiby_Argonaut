@@ -12,6 +12,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/clocklabel.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/theme.h"
@@ -266,11 +267,11 @@ void topbar_refresh_volume(int percent) {
 		lv_obj_remove_local_style_prop(vol_label, LV_STYLE_TEXT_COLOR, 0);
 	}
 
-	const lv_image_dsc_t *icon = &icon_volume_high;
+	const lv_image_dsc_t *icon = &zp_volume_3;
 	if (percent < VOLUME_LOW_PERCENT) {
-		icon = &icon_volume_mute;
+		icon = &zp_volume_x;
 	} else if (percent < VOLUME_HIGH_PERCENT) {
-		icon = &icon_volume_low;
+		icon = &zp_volume_2;
 	}
 	lv_image_set_src(vol_icon, icon);
 }
@@ -427,13 +428,13 @@ void topbar_refresh_radios(void) {
 
 			if (status.state == WIFI_STATE_CONNECTED) {
 				// Connected: the arc shows the signal strength.
-				const lv_image_dsc_t *glyph = &icon_wifi_max;
+				const lv_image_dsc_t *glyph = &zp_wifi_4;
 				if (status.bars <= 0) {
-					glyph = &icon_wifi_zero;
+					glyph = &zp_wifi_1;
 				} else if (status.bars == 1) {
-					glyph = &icon_wifi_low;
+					glyph = &zp_wifi_2;
 				} else if (status.bars == 2) {
-					glyph = &icon_wifi_high;
+					glyph = &zp_wifi_3;
 				}
 				lv_image_set_src(wifi_icon, glyph);
 				lv_obj_set_style_image_opa(wifi_icon, LV_OPA_COVER, 0);
