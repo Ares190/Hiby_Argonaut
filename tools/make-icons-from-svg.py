@@ -250,6 +250,102 @@ def bake_filled_heart(src, size):
         return out
 
 
+def bake_playfill(path, size):
+    """The play triangle with its inside filled solid, keeping the retro look:
+    the set's own outline (its chunky 2-pixel steps) plus the interior filled
+    cell by cell on the same grid, so the edges keep the pixel rhythm instead
+    of turning into a smooth vector edge. Two pixels to the right of the
+    geometric centre, where the eye reads it as centred -- the mass of a
+    triangle sits at its base, so centring the box alone leaves it looking
+    shifted left. The set ships solid pause and stop but no solid play."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", path, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        k = size / 24.0
+        shift = int(round(2 * k))          # el ajuste óptico: 2 píxeles de retícula
+        shifted = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        shifted.paste(im, (shift, 0))
+        spx = shifted.load()
+        # el triángulo que traza el contorno, desplazado con él
+        A = ((9 + 2) * k, 5 * k); B = ((16 + 2) * k, 12 * k); C = ((9 + 2) * k, 17 * k)
+        def inside(x, y):
+            def side(p, q):
+                return (x - p[0]) * (q[1] - p[1]) - (y - p[1]) * (q[0] - p[0])
+            d1, d2, d3 = side(A, B), side(B, C), side(C, A)
+            neg = d1 < 0 or d2 < 0 or d3 < 0
+            pos = d1 > 0 or d2 > 0 or d3 > 0
+            return not (neg and pos)
+        # El borde del relleno se cuantiza a la misma retícula que el contorno
+        # (escalones de 2 celdas = 4 píxeles a tamaño final): una línea recta
+        # fina se come los escalones gordos del contorno en la parte de arriba
+        # y el borde superior quedaba más fino que el inferior. Cuantizado, los
+        # dos bordes siguen el mismo ritmo de píxeles, que es el estilo retro.
+        def edge_x(cell_y):
+            if cell_y <= 12:
+                xe = 11 + (cell_y - 5)          # borde superior
+            else:
+                xe = 18 - (cell_y - 12) * 1.4    # borde inferior
+            return 2 * round(xe / 2)
+        out = []
+        for y in range(size):
+            for x in range(size):
+                cell_x = int(x // k); cell_y = int(y // k)
+                if spx[x, y][3] > 0:
+                    fill = True
+                elif 5 <= cell_y <= 17:
+                    # el triángulo va del borde izquierdo (donde está la barra)
+                    # hasta el borde derecho calculado
+                    fill = 11 <= cell_x <= edge_x(cell_y)
+                else:
+                    fill = False
+                out.append("0xff, 0xff, 0xff, 0xff" if fill else "0x00, 0x00, 0x00, 0x00")
+        return out
+
+
+def bake_skip(size, right):
+    """Skip forward/back in the set's pixel language: the play triangle with
+    the bar on the other side, same chunky rhythm (two cells every two rows).
+    The set ships no skip glyph, so this one is drawn by us -- 21 cells of
+    2 pixels at the icon's 42, the same grid the play uses at its 48."""
+    k = size / 21.0
+    # en celdas de 21: filas 2..17, el triángulo y la barra. Simétricos:
+    # adelante base=4 punta=10 barra=15-16; atrás el espejo.
+    if right:
+        base, apex, bar0, bar1 = 4, 10, 15, 16
+    else:
+        base, apex, bar0, bar1 = 16, 10, 4, 5
+    def edge(cell_y):
+        if right:
+            if cell_y <= 9:
+                return base + 2 * ((cell_y - 2) // 2)
+            return apex - 2 * ((cell_y - 10) // 2)
+        if cell_y <= 9:
+            return base - 2 * ((cell_y - 2) // 2)
+        return apex + 2 * ((cell_y - 10) // 2)
+    out = []
+    for y in range(size):
+        for x in range(size):
+            cell_x = int(x // k); cell_y = int(y // k)
+            fill = False
+            if 2 <= cell_y <= 17:
+                e = edge(cell_y)
+                lo, hi = (base, e) if right else (e, base)
+                fill = lo <= cell_x <= hi
+            if bar0 <= cell_x <= bar1 and 2 <= cell_y <= 17:
+                fill = True
+            out.append("0xff, 0xff, 0xff, 0xff" if fill else "0x00, 0x00, 0x00, 0x00")
+    return out
+
+
 def bake_badge(srcdir, size, badge_name):
     """The heart with the little mark beside it: plus to mark a favourite, x
     to take it away -- the pair the selection corner needs. The heart fills the
@@ -314,7 +410,10 @@ def main():
         ("play", "zp_play_status", 26, "plain"),
         ("pause", "zp_pause_status", 26, "plain"),
         # the transport on the panel's big button
+        ("skip", "zp_skip_back", 42, "skipback"),
+        ("skip", "zp_skip_forward", 42, "skipfwd"),
         ("play", "zp_play_lg", 48, "plain"),
+        ("play", "zp_play_solid", 48, "playfill"),
         ("pause", "zp_pause_lg", 48, "plain"),
         ("stop", "zp_stop_lg", 48, "plain"),
         # the solid pair, kept for the player's own buttons
@@ -348,6 +447,12 @@ def main():
             data = bake_bolt(path, size, 16)
         elif mode == "wifioff":
             data = bake_wifi_off(path, size)
+        elif mode == "skipback":
+            data = bake_skip(size, False)
+        elif mode == "skipfwd":
+            data = bake_skip(size, True)
+        elif mode == "playfill":
+            data = bake_playfill(path, size)
         elif mode == "combo":
             data = bake_combo(src, size)
         elif mode.startswith("badge:"):

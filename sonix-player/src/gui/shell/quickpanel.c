@@ -304,9 +304,9 @@ static void refresh_now_playing_card(void) {
 
 	// A live stream cannot be paused, so on a radio the button becomes the stop
 	// the player also shows.
-	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &zp_pause_lg : &zp_play_lg;
+	const lv_image_dsc_t *glyph = state.status == AUDIO_STATUS_PLAYING ? &zp_pause_solid : &zp_play_solid;
 	if (state.live && state.status == AUDIO_STATUS_PLAYING) {
-		glyph = &zp_stop_lg;
+		glyph = &zp_stop_solid;
 	}
 	lv_image_set_src(np_play_icon, glyph);
 
@@ -358,13 +358,13 @@ static void refresh_now_playing_card(void) {
 	int back = book ? audiobook_skip_back() : podcast ? podcast_skip_back() : 0;
 	int forward = book ? audiobook_skip_forward() : podcast ? podcast_skip_forward() : 0;
 	if (np_prev_icon) {
-		lv_image_set_src(np_prev_icon, !skips                       ? &icon_skip_back_large
+		lv_image_set_src(np_prev_icon, !skips                       ? &zp_skip_back
 									   : back == AUDIOBOOK_SKIP_HUGE ? &icon_prev_60
 									   : back == AUDIOBOOK_SKIP_LONG ? &icon_prev_30
 																	 : &icon_prev_10);
 	}
 	if (np_next_icon) {
-		lv_image_set_src(np_next_icon, !skips                          ? &icon_skip_forward_large
+		lv_image_set_src(np_next_icon, !skips                          ? &zp_skip_forward
 									   : forward == AUDIOBOOK_SKIP_HUGE ? &icon_next_60
 									   : forward == AUDIOBOOK_SKIP_LONG ? &icon_next_30
 																		: &icon_next_10);
@@ -388,12 +388,12 @@ static void refresh_now_playing_card(void) {
 		}
 	}
 
-	// Accent glyph on a disc that is white under the dark theme and the quiet
-	// dark circle under the light one, where white would vanish into the card.
-	lv_obj_set_style_image_recolor(np_play_icon, theme()->accent, 0);
+	// Inverted from before: the disc carries the theme's colour and the glyph
+	// is white on it, filled rather than hollow -- the retro shape, solid.
+	lv_obj_set_style_image_recolor(np_play_icon, lv_color_white(), 0);
 	lv_obj_set_style_image_recolor_opa(np_play_icon, LV_OPA_COVER, 0);
 	if (np_play_btn) {
-		lv_obj_set_style_bg_color(np_play_btn, theme()->dark ? lv_color_white() : theme()->surface_pressed, 0);
+		lv_obj_set_style_bg_color(np_play_btn, theme()->accent, 0);
 	}
 
 	// On a radio the star is about the station and lives in the radio database:
@@ -2292,8 +2292,10 @@ void quickpanel_init(gui_config_t *cfg) {
 	np_star_icon = NULL; // really created further down, once the star button exists
 	lv_obj_t *prev_icon = lv_image_create(prev_btn);
 	np_prev_icon = prev_icon;
-	lv_image_set_src(prev_icon, &icon_skip_back_large);
-	lv_obj_add_style(prev_icon, &theme_style_icon, 0);
+	// El glifo pixelart (los mismos escalones que el play), en el color del
+	// tema: mismo tamaño y sitio que el original.
+	lv_image_set_src(prev_icon, &zp_skip_back);
+	lv_obj_add_style(prev_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_style_image_recolor_opa(prev_icon, LV_OPA_COVER, 0);
 	lv_obj_center(prev_icon);
 
@@ -2316,8 +2318,8 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_opa(play_btn, LV_OPA_40, LV_STATE_DISABLED);
 	lv_obj_set_style_opa(next_btn, LV_OPA_40, LV_STATE_DISABLED);
 	np_next_icon = next_icon;
-	lv_image_set_src(next_icon, &icon_skip_forward_large);
-	lv_obj_add_style(next_icon, &theme_style_icon, 0);
+	lv_image_set_src(next_icon, &zp_skip_forward);
+	lv_obj_add_style(next_icon, &theme_style_icon_accent, 0);
 	lv_obj_set_style_image_recolor_opa(next_icon, LV_OPA_COVER, 0);
 	lv_obj_center(next_icon);
 
