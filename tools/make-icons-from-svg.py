@@ -307,6 +307,10 @@ def bake_playfill(path, size):
                     fill = 11 <= cell_x <= edge_x(cell_y)
                 else:
                     fill = False
+                # La línea pegada a la izquierda: una línea más, del mismo
+                # grosor, junto al canto del triángulo.
+                if 3 <= cell_y <= 20 and 7 <= cell_x <= 8:
+                    fill = True
                 out.append("0xff, 0xff, 0xff, 0xff" if fill else "0x00, 0x00, 0x00, 0x00")
         return out
 
@@ -344,6 +348,65 @@ def bake_skip(size, right):
                 fill = True
             out.append("0xff, 0xff, 0xff, 0xff" if fill else "0x00, 0x00, 0x00, 0x00")
     return out
+
+
+def bake_shift(path, size, dx):
+    """The plain glyph moved dx pixels right. The pause and the stop sit one
+    line right of centre so they line up with the play triangle, which carries
+    the same shift for the eye to read it as centred."""
+    import tempfile
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", path, "-filter", "point",
+             "-resize", f"{size}x{size}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (size, size):
+            im = im.resize((size, size), Image.NEAREST)
+        moved = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        moved.paste(im, (dx, 0))
+        px = moved.load()
+        out = []
+        for y in range(size):
+            for x in range(size):
+                a = px[x, y][3]
+                out.append("0xff, 0xff, 0xff, 0xff" if a > 0 else "0x00, 0x00, 0x00, 0x00")
+        return out
+
+
+def bake_pause(path, size):
+    """The set's solid pause, drawn as tall as the play. The play triangle runs
+    36 of the 48 and the pause only 32, which reads as the pause sitting short
+    beside it -- the original button keeps them equal. Rendered at 9/8 and
+    cropped back, so the proportions stay the set's own, then moved the same
+    4 pixels right as the play, which lands both centres together."""
+    import tempfile
+    from PIL import Image
+    big = int(round(size * 9 / 8))
+    with tempfile.TemporaryDirectory() as tmp:
+        png = os.path.join(tmp, "i.png")
+        subprocess.run(
+            ["magick", "-background", "none", path, "-filter", "point",
+             "-resize", f"{big}x{big}", png],
+            check=True, capture_output=True,
+        )
+        im = Image.open(png).convert("RGBA")
+        if im.size != (big, big):
+            im = im.resize((big, big), Image.NEAREST)
+        off = (big - size) // 2
+        im = im.crop((off, off, off + size, off + size))
+        moved = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        moved.paste(im, (4, 0))
+        px = moved.load()
+        out = []
+        for y in range(size):
+            for x in range(size):
+                a = px[x, y][3]
+                out.append("0xff, 0xff, 0xff, 0xff" if a > 0 else "0x00, 0x00, 0x00, 0x00")
+        return out
 
 
 def bake_badge(srcdir, size, badge_name):
@@ -417,8 +480,8 @@ def main():
         ("pause", "zp_pause_lg", 48, "plain"),
         ("stop", "zp_stop_lg", 48, "plain"),
         # the solid pair, kept for the player's own buttons
-        ("pause-solid", "zp_pause_solid", 48, "plain"),
-        ("stop-solid", "zp_stop_solid", 48, "plain"),
+        ("pause-solid", "zp_pause_solid", 48, "pausebig"),
+        ("stop-solid", "zp_stop_solid", 48, "shift:2"),
         # repeat, one, shuffle, and the endless shuffle (both glyphs together)
         ("repeat", "zp_repeat", 30, "plain"),
         ("repeat-1", "zp_repeat_1", 30, "plain"),
@@ -453,6 +516,10 @@ def main():
             data = bake_skip(size, True)
         elif mode == "playfill":
             data = bake_playfill(path, size)
+        elif mode == "pausebig":
+            data = bake_pause(path, size)
+        elif mode.startswith("shift:"):
+            data = bake_shift(path, size, int(mode.split(":", 1)[1]))
         elif mode == "combo":
             data = bake_combo(src, size)
         elif mode.startswith("badge:"):
