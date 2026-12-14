@@ -17,6 +17,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/shell/pagetimer.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
@@ -1086,9 +1087,20 @@ static void refresh_hero(page_t *p) {
 static void refresh_corner(page_t *p) {
 	if (p->feed) {
 		bool followed = open_feed.id > 0 && podcastsubs_is_followed(open_feed.id);
-		lv_image_set_src(p->corner_icon, followed ? &icon_star_filled : &icon_star);
+		lv_image_set_src(p->corner_icon, followed ? &zp_heart_fill : &zp_heart);
+		if (followed) {
+			// Liked is red whoever is looking: the fixed red the heart wears
+			// on every page, and the one colour the theme cannot take away.
+			lv_obj_set_style_image_recolor(p->corner_icon, lv_color_make(229, 57, 53), 0);
+			lv_obj_set_style_image_recolor_opa(p->corner_icon, LV_OPA_COVER, 0);
+		} else {
+			lv_obj_remove_local_style_prop(p->corner_icon, LV_STYLE_IMAGE_RECOLOR, 0);
+			lv_obj_remove_local_style_prop(p->corner_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
+		}
 	} else {
 		lv_image_set_src(p->corner_icon, podcastcard_oldest_first() ? &icon_sort_date_old : &icon_sort_date_new);
+		lv_obj_remove_local_style_prop(p->corner_icon, LV_STYLE_IMAGE_RECOLOR, 0);
+		lv_obj_remove_local_style_prop(p->corner_icon, LV_STYLE_IMAGE_RECOLOR_OPA, 0);
 	}
 }
 
@@ -2122,7 +2134,7 @@ static void build_page(page_t *p, gui_config_t *cfg) {
 	lv_obj_add_event_cb(corner, corner_cb, LV_EVENT_CLICKED, p);
 	p->corner_btn = corner;
 	p->corner_icon = lv_image_create(corner);
-	lv_image_set_src(p->corner_icon, p->feed ? &icon_star : &icon_sort_date_new);
+	lv_image_set_src(p->corner_icon, p->feed ? &zp_heart : &icon_sort_date_new);
 	lv_obj_add_style(p->corner_icon, &theme_style_icon, 0);
 	lv_obj_center(p->corner_icon);
 

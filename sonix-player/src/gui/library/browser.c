@@ -20,6 +20,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/nowplaying/player.h"
@@ -1635,7 +1636,7 @@ void browser_init(gui_config_t *cfg) {
 	// right: close, a playlist, the favourites, the queue.
 	sel_close_btn = corner_button(cfg, 0, &icon_close, sel_close_cb);
 	sel_add_btn = corner_button(cfg, 1, &icon_list_plus, sel_add_cb);
-	sel_fav_btn = corner_button(cfg, 2, &icon_star_plus, sel_fav_cb);
+	sel_fav_btn = corner_button(cfg, 2, &zp_heart_plus, sel_fav_cb);
 	sel_queue_btn = corner_button(cfg, 3, &icon_list_queue, sel_queue_cb);
 	lv_obj_add_event_cb(browser_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 

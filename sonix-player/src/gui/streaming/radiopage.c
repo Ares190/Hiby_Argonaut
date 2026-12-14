@@ -11,6 +11,7 @@
 #include "src/gui/shell/azindex.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/pagetimer.h"
@@ -1385,7 +1386,7 @@ void radiopage_init(gui_config_t *cfg) {
 	// the starred stations, the ones played most recently to their left, and
 	// the search to the left of those. Same buttons, same order and the same
 	// spacing as the Music page.
-	hub_favourites_btn = corner_button(cfg, 0, &icon_star_corner);
+	hub_favourites_btn = corner_button(cfg, 0, &zp_heart_corner);
 	lv_obj_add_event_cb(hub_favourites_btn, favourites_cb, LV_EVENT_CLICKED, NULL);
 
 	hub_recent_btn = corner_button(cfg, 1, &icon_radio_recent);

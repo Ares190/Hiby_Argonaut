@@ -42,3 +42,6 @@ extern const lv_image_dsc_t zp_shuffle_repeat;
 extern const lv_image_dsc_t zp_star;
 extern const lv_image_dsc_t zp_heart;
 extern const lv_image_dsc_t zp_heart_fill;
+extern const lv_image_dsc_t zp_heart_plus;
+extern const lv_image_dsc_t zp_heart_x;
+extern const lv_image_dsc_t zp_heart_corner;

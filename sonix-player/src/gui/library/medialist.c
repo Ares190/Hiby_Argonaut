@@ -15,6 +15,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
+#include "src/gui/shell/icons_pixel.h"
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/libraryscan.h"
@@ -3916,9 +3917,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// out of the favourites or of this playlist, and leave the mode.
 	// sel_buttons_show() picks four of them.
 	p->sel_queue_btn = corner_button(p->corner, &icon_list_queue, sel_queue_cb, p, -1);
-	p->sel_fav_btn = corner_button(p->corner, &icon_star_plus, sel_fav_cb, p, -1);
+	p->sel_fav_btn = corner_button(p->corner, &zp_heart_plus, sel_fav_cb, p, -1);
 	p->sel_add_btn = corner_button(p->corner, &icon_list_plus, sel_add_cb, p, -1);
-	p->sel_unfav_btn = corner_button(p->corner, &icon_star_x, sel_unfav_cb, p, -1);
+	p->sel_unfav_btn = corner_button(p->corner, &zp_heart_x, sel_unfav_cb, p, -1);
 	p->sel_unlist_btn = corner_button(p->corner, &icon_list_x, sel_unlist_cb, p, -1);
 	p->sel_close_btn = corner_button(p->corner, &icon_close, sel_close_cb, p, -1);
 
