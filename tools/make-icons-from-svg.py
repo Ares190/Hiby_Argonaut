@@ -381,8 +381,9 @@ def bake_pause(path, size):
     """The set's solid pause, drawn as tall as the play. The play triangle runs
     36 of the 48 and the pause only 32, which reads as the pause sitting short
     beside it -- the original button keeps them equal. Rendered at 9/8 and
-    cropped back, so the proportions stay the set's own, then moved the same
-    4 pixels right as the play, which lands both centres together."""
+    cropped back, so the proportions stay the set's own. The original
+    button keeps the pause exactly centred while the play carries its
+    optical nudge, so the pause lands on the disc's centre."""
     import tempfile
     from PIL import Image
     big = int(round(size * 9 / 8))
@@ -399,7 +400,7 @@ def bake_pause(path, size):
         off = (big - size) // 2
         im = im.crop((off, off, off + size, off + size))
         moved = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        moved.paste(im, (4, 0))
+        moved.paste(im, (3, 0))
         px = moved.load()
         out = []
         for y in range(size):
@@ -481,7 +482,7 @@ def main():
         ("stop", "zp_stop_lg", 48, "plain"),
         # the solid pair, kept for the player's own buttons
         ("pause-solid", "zp_pause_solid", 48, "pausebig"),
-        ("stop-solid", "zp_stop_solid", 48, "shift:2"),
+        ("stop-solid", "zp_stop_solid", 48, "plain"),
         # repeat, one, shuffle, and the endless shuffle (both glyphs together)
         ("repeat", "zp_repeat", 30, "plain"),
         ("repeat-1", "zp_repeat_1", 30, "plain"),
